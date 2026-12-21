@@ -649,6 +649,18 @@ def _group_snapshot(st, prices):
             else:
                 be_price = round((base - fee(base)) / sh, 3)
         tied = p["avg_cost"] * p["shares"] if (p and p["side"] == "long") else 0
+        pos_value = round(cur * p["shares"], 2) if (p and cur) else 0
+        orders = []
+        for tr in g["trades"]:
+            o = dict(tr)
+            if "pnl" in tr:
+                o["status"] = "已出場"
+            elif p and tr.get("direction") == p["side"] and tr.get("time", "") >= (p.get("entry_time") or ""):
+                o["status"] = "持有中"
+            else:
+                o["status"] = "已出場"
+            o["order_type"] = "先買後賣" if tr.get("direction") == "long" else "先賣後買"
+            orders.append(o)
         return {
             "position_shares": p["shares"] if p else 0,
             "position_avg_cost": p["avg_cost"] if p else None,
@@ -660,9 +672,12 @@ def _group_snapshot(st, prices):
             "entries_today": g["entries_today"], "realized_pnl": g["realized_pnl"],
             "unrealized": unreal,
             "cash_available": round(CFG["capital"] + g["realized_pnl"] - tied, 2),
+            "position_value": pos_value,
             "equity": round(CFG["capital"] + g["realized_pnl"] + unreal, 2),
+            "equity_curve": [{"time": e["time"], "equity": round(CFG["capital"] + e["pnl"], 2)}
+                             for e in g.get("equity_curve", [])[-300:]],
             "last_decision": g.get("last_decision"),
-            "halted": g["halted"], "trades": g["trades"],
+            "halted": g["halted"], "trades": g["trades"], "orders": orders,
         }
     return grp(st["groups"]["A"]), grp(st["groups"]["B"])
 
