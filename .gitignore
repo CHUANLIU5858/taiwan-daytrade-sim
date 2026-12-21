@@ -1,0 +1,19 @@
+# 金鑰與本機設定（絕不提交）
+push.json
+*.token
+.env
+.env.*
+.dev.vars
+.wrangler/
+
+# 引擎狀態與紀錄（不屬於公開頁原始碼）
+state-*.json
+settlement-*.json
+weekly-*.json
+ticks-*.csv
+daily-*.json
+
+# 系統與編輯器
+.DS_Store
+__pycache__/
+node_modules/
