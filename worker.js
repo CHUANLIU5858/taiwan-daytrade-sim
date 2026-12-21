@@ -81,41 +81,47 @@ th:first-child,td:first-child{text-align:left}th{color:var(--muted);font-weight:
 @media(max-width:560px){.grid{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 <h1>台股當沖模擬 · Muse 操作中</h1>
-<div class="sub">真行情、假下單模擬，由 Muse 每分鐘依策略檢查與操作；本金 NT$1,000、標的 00406A，2026-12-21 至 12-24 連續四個交易日（12-25 行憲紀念日休市）。不連券商、不下單。</div>
+<div class="sub">真行情、假下單模擬，由 Muse 每分鐘掃描 7 檔 ETF、依淨邊際選股並操作（做多與做空雙向）；本金 NT$1,000，2026-12-21 至 12-24 連續四個交易日（12-25 行憲紀念日休市）。不連券商、不下單。</div>
 <div style="margin-top:10px"><span id="badge" class="badge off">載入中</span> <span id="updated" class="small"></span></div>
 
-<div class="card"><h2>即時狀態</h2><div class="grid">
-<div class="stat"><div class="k">00406A 現價</div><div class="v" id="price">—</div><div class="k" id="vwap">VWAP —</div></div>
-<div class="stat"><div class="k">訊號評分</div><div class="v" id="score">—</div><div class="k">70 買進 / 80 強買</div></div>
+<div class="card"><h2>掃描榜（依淨邊際排名）</h2><div class="scroll"><table><thead><tr><th>排名</th><th>標的</th><th>現價</th><th>評分</th><th>RSI</th><th>OBI</th><th>預期波動</th><th>兩平漲幅</th><th>淨邊際</th><th>訊號</th><th>成本閘門</th></tr></thead><tbody id="scan"><tr><td colspan="11">—</td></tr></tbody></table></div><div class="small">淨邊際＝預期波動空間（ATR/布林寬度/當日振幅估計）減損益兩平漲幅；預期波動未達兩平漲幅 1.5 倍不進場（成本感知閘門）。同時持倉上限 1 檔、集中火力。</div></div>
+
+<div class="card"><h2>榜首即時狀態</h2><div class="grid">
+<div class="stat"><div class="k" id="symname">榜首現價</div><div class="v" id="price">—</div><div class="k" id="vwap">VWAP —</div></div>
+<div class="stat"><div class="k">訊號評分</div><div class="v" id="score">—</div><div class="k">≥70 做多 / ≤30 做空</div></div>
 <div class="stat"><div class="k">行情時間</div><div class="v" id="qtime" style="font-size:15px">—</div><div class="k">證交所 MIS 約5秒延遲</div></div>
 </div>
 <div id="factors" style="margin-top:10px"></div></div>
 
-<div class="card"><h2>超跌反彈四條件（A組進場門檻）</h2><div class="cond" id="conds">—</div></div>
-
 <div class="two">
-<div class="card"><h2>A組（主組：四條件進場）</h2><div id="groupA" class="small">—</div></div>
-<div class="card"><h2>B組（對照：評分≥70進場）</h2><div id="groupB" class="small">—</div></div>
+<div class="card"><h2>超跌反彈四條件（A組做多）</h2><div class="cond" id="conds">—</div></div>
+<div class="card"><h2>超漲反轉四條件（A組做空）</h2><div class="cond" id="condsS">—</div></div>
 </div>
 
-<div class="card"><h2>風控狀態</h2><div class="small" id="risk">停利 +5.0%／停損 -1.5%／13:00 後不開新倉／13:20 強制平倉／每日最多 3 次／虧 NT$60・賺 NT$100 停機</div></div>
+<div class="two">
+<div class="card"><h2>A組（主組：四條件多空雙向）</h2><div id="groupA" class="small">—</div></div>
+<div class="card"><h2>B組（對照：評分門檻多空雙向）</h2><div id="groupB" class="small">—</div></div>
+</div>
+
+<div class="card"><h2>風控狀態</h2><div class="small" id="risk">停利 +5.0%／價格停損 -1.5% 與每日損益停機（虧 NT$60・賺 NT$100）雙軌／13:00 後不開新倉／13:20 強制平倉／每日最多 3 次／預期波動未達兩平 1.5 倍不進場</div></div>
 
 <div class="card"><h2>操作日誌（最近）</h2><div class="log" id="log">—</div></div>
 
-<div class="card"><h2>逐筆交易紀錄</h2><div class="scroll"><table><thead><tr><th>時間</th><th>組</th><th>買/賣</th><th>股數</th><th>訊號價</th><th>成交價</th><th>滑價</th><th>費用</th><th>損益</th></tr></thead><tbody id="trades"><tr><td colspan="9">尚無交易</td></tr></tbody></table></div></div>
+<div class="card"><h2>逐筆交易紀錄</h2><div class="scroll"><table><thead><tr><th>時間</th><th>組</th><th>標的</th><th>多/空</th><th>買/賣</th><th>股數</th><th>訊號價</th><th>成交價</th><th>滑價</th><th>費用</th><th>損益</th></tr></thead><tbody id="trades"><tr><td colspan="11">尚無交易</td></tr></tbody></table></div></div>
 
 <div class="card"><h2>一週戰績</h2><div class="scroll"><table><thead><tr><th>日期</th><th>A組損益</th><th>B組損益</th><th>交易筆數</th><th>勝率</th><th>成本</th><th>狀態</th></tr></thead><tbody id="week"></tbody></table></div><div class="small" id="weekly"></div></div>
 
 <div class="card"><h2>參數與損益兩平</h2><div class="small">
-本金 NT$1,000；部位以預留成本後可負擔股數為準（約 150 股，分二筆進場）；手續費 0.1425%×1.0、最低 20 元（二筆買入各收最低 20 元）；ETF 證交稅 0.1%、零股不減半。<br>
-每趟來回成本約 NT$61（占本金 6.1%），股價須漲約 <b>+6.37%</b> 才損益兩平；停利 +5.0% 以含買入手續費成本計價，觸發約落袋 NT$28；停損 -1.5% 觸發約虧 NT$80，每日 -60 停機可能先觸發。原規格停利 +1.2%／停損 -0.8% 在最低手續費下數學上必虧，故調整並明示。
+本金 NT$1,000；監控 7 檔 ETF（00406A、00878、00919、0056、00713、00679B、0050）；部位以預留成本後可負擔股數為準（分二筆進場）；手續費 0.1425%×1.0、最低 20 元（二筆進場各收最低 20 元）；ETF 證交稅 0.1%、零股不減半（做空賣出同課稅）。<br>
+每趟來回成本約 NT$61（占本金 6.1%），損益兩平需漲跌約 <b>+4.3%~6.6%</b>（視標的與股數，見掃描榜）；預期波動空間未達兩平漲幅 1.5 倍不進場。停利 +5.0% 以含費成本計價；價格停損 -1.5% 與每日損益停機雙軌。多標的提高找到大波動的機會，但本金 1,000 的成本門檻不變。
 </div></div>
 
 <div class="card"><h2>策略說明</h2><div class="small">
-多因子評分：EMA、盤中 VWAP、RSI、MACD、量比、OBI 加權（80 強買、70 買進、50 以下減碼出場）。A組進場：RSI14≤35、價在布林下軌 +1% 內、OBI≥0.10 且轉強、價格穿越 VWAP 收復，四條件齊備才進場。B組對照：評分 ≥70 即進場，出場、成本、風控與 A組相同、獨立記帳，用來對照「嚴格四條件」與「評分門檻」何者較佳。
+多因子評分：EMA、盤中 VWAP、RSI、MACD、量比、OBI 加權（≥70 偏多、≤30 偏空）。每分鐘掃描全部標的，依淨邊際（預期波動空間減損益兩平漲幅）排名，訊號成立且通過成本閘門者取淨邊際最高者進場，同時持倉上限 1 檔。<br>
+A組（四條件雙向）：做多需 RSI14≤35、價在布林下軌 +1% 內、OBI≥0.10 且轉強、穿越 VWAP 收復；做空需 RSI14≥65、價近布林上軌、OBI≤-0.10 且轉弱、跌破 VWAP，四條件齊備才進場。B組對照：評分 ≥70 做多、≤30 做空。兩組各自掃描選股、同成本同風控、獨立記帳。
 </div></div>
 
-<div class="warn"><b>警語：</b>本頁為研究模擬紀錄，不構成投資建議；當沖風險高，可能損失全部本金，請自行評估承擔。模擬假設：行情為證交所 MIS（約 5 秒延遲）；假設前一交易日以收盤價建倉「可負擔股數」等值部位（小額無法建 1,000 股整股，此為與原規格的必要偏離）；VWAP 自引擎啟動/重置時間起算、非全日；成交以當下最佳買/賣價模擬；查不到的資料標示未取得、不捏造。模擬結果不代表真實交易績效。</div>
+<div class="warn"><b>警語：</b>本頁為研究模擬紀錄，不構成投資建議；當沖風險高，可能損失全部本金，請自行評估承擔。模擬假設：行情為證交所 MIS（約 5 秒延遲）；做空為現股當沖先賣後買模擬，真實操作需現股當沖資格（開戶滿 3 個月、近一年成交達 10 筆等），模擬假設資格具備；部位以可負擔股數等值部位模擬（小額無法建 1,000 股整股，此為與原規格的必要偏離）；VWAP 自引擎啟動/版本切換時間起算、非全日；成交以當下最佳買/賣價模擬；查不到的資料標示未取得、不捏造。模擬結果不代表真實交易績效。</div>
 <div class="small" style="margin-top:10px" id="foot">資料來源：證交所 MIS 即時行情與 STOCK_DAY 日K。頁面每 30 秒自動更新；數字全部來自模擬引擎快照。</div>
 </div>
 <script>
@@ -125,7 +131,7 @@ function esc(s){return String(s===null||s===undefined?"":s).replace(/&/g,"&amp;"
 function groupHtml(g){
   if(!g)return "—";
   var pnl=(g.realized_pnl||0)+(g.unrealized||0);
-  var h="持倉："+(g.position_shares||0)+" 股";
+  var h="持倉："+(g.position_shares?((g.position_symbol||"")+" "+(g.position_side==="short"?"做空":"做多")+" "+g.position_shares+" 股"):"0 股");
   if(g.position_avg_cost)h+="（均成本 "+fmt(g.position_avg_cost,3)+"）";
   h+="<br>進場："+(g.entries_today||0)+" / 3 次";
   h+="<br>已實現損益：<b class='"+pnlCls(g.realized_pnl)+"'>NT$"+fmt(g.realized_pnl,0)+"</b>";
@@ -156,6 +162,19 @@ function render(d){
     cond(c.near_bb_lower,"價在布林下軌 +1% 內")+
     cond(c.obi_ge010_stronger,"OBI ≥ 0.10 且轉強（目前 "+fmt(s.obi,3)+"）")+
     cond(c.vwap_cross_up,"價格穿越 VWAP 收復");
+  var cs=s.conditions_short||{};
+  document.getElementById("condsS").innerHTML=
+    cond(cs.rsi_ge65,"RSI14 ≥ 65（目前 "+fmt(s.rsi,1)+"）")+
+    cond(cs.near_bb_upper,"價近布林上軌")+
+    cond(cs.obi_le_m010_weaker,"OBI ≤ -0.10 且轉弱（目前 "+fmt(s.obi,3)+"）")+
+    cond(cs.vwap_cross_down,"價格跌破 VWAP");
+  var sh2="";
+  (s.scan_board||[]).forEach(function(r,i){
+    var sig=r.long_signal?"做多四條件":(r.short_signal?"做空四條件":(r.score>=70?"評分偏多":(r.score<=30?"評分偏空":"—")));
+    sh2+="<tr><td>"+(i+1)+"</td><td style='text-align:left'>"+esc(r.symbol)+" "+esc(r.name||"")+"</td><td>"+fmt(r.price,2)+"</td><td>"+fmt(r.score,1)+"</td><td>"+fmt(r.rsi,1)+"</td><td>"+fmt(r.obi,2)+"</td><td>"+fmt(r.expected_move_pct,2)+"%</td><td>"+fmt(r.breakeven_pct,2)+"%</td><td class='"+pnlCls(r.net_edge_pct)+"'>"+fmt(r.net_edge_pct,2)+"%</td><td>"+sig+"</td><td>"+(r.gate_ok?"<span class='ok'>通過</span>":"<span class='no'>未過</span>")+"</td></tr>";
+  });
+  document.getElementById("scan").innerHTML=sh2||"<tr><td colspan='11'>—</td></tr>";
+  document.getElementById("symname").textContent=(s.symbol||"榜首")+" 現價";
   document.getElementById("groupA").innerHTML=groupHtml(s.groupA);
   document.getElementById("groupB").innerHTML=groupHtml(s.groupB);
   var log=(d.log||[]).slice(-15).reverse(), lh="";
@@ -166,8 +185,8 @@ function render(d){
   ((s.groupB||{}).trades||[]).forEach(function(t){t._g="B";trades.push(t)});
   trades.sort(function(a,b){return a.time<b.time?-1:1});
   var th="";
-  trades.forEach(function(t){th+="<tr><td>"+esc((t.time||"").slice(5,19).replace("T"," "))+"</td><td>"+t._g+"</td><td>"+(t.side==="buy"?"買":"賣")+"</td><td>"+t.shares+"</td><td>"+fmt(t.signal_price,2)+"</td><td>"+fmt(t.fill_price,2)+"</td><td>"+fmt(t.slippage,3)+"</td><td>"+fmt((t.fee||0)+(t.tax||0),0)+"</td><td class='"+pnlCls(t.pnl)+"'>"+(t.pnl===undefined?"—":fmt(t.pnl,0))+"</td></tr>"});
-  document.getElementById("trades").innerHTML=th||"<tr><td colspan='9'>尚無交易</td></tr>";
+  trades.forEach(function(t){th+="<tr><td>"+esc((t.time||"").slice(5,19).replace("T"," "))+"</td><td>"+t._g+"</td><td>"+esc(t.symbol||"00406A")+"</td><td>"+(t.direction==="short"?"空":"多")+"</td><td>"+(t.side==="buy"?"買":"賣")+"</td><td>"+t.shares+"</td><td>"+fmt(t.signal_price,2)+"</td><td>"+fmt(t.fill_price,2)+"</td><td>"+fmt(t.slippage,3)+"</td><td>"+fmt((t.fee||0)+(t.tax||0),0)+"</td><td class='"+pnlCls(t.pnl)+"'>"+(t.pnl===undefined?"—":fmt(t.pnl,0))+"</td></tr>"});
+  document.getElementById("trades").innerHTML=th||"<tr><td colspan='11'>尚無交易</td></tr>";
   var wh="";
   (d.week_days||[]).forEach(function(day){
     var st=d.settlements[day];
