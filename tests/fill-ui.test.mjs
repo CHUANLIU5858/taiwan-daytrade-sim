@@ -59,10 +59,11 @@ const match=st("2026-12-22T09:04:59+08:00","對應進場原文");
 const missing=st("2026-12-22T09:11:00+08:00","這根不存在");
 const past=st("2026-12-21T01:04:00Z","昨日成交");
 const noday=st("2026-12-20T09:04:00+08:00","日 K 資料缺口");
-const d={snapshot:{date:day,groupA:{orders:[match,missing,past,noday]},groupB:{},
+const d={snapshot:{date:day,groupA:{orders:[match,missing,past,noday],position_shares:100,position_symbol:"0050"},groupB:{},
   scan_board:[{symbol:"0050",price:60,daily:[{date:"20261221",open:58,high:61,low:57,close:60}],
     series:[{t:"09:00",price:59},{t:"09:04",price:60},{t:"09:05",price:60}]}]},week_days:[]};
 stock.sandbox.render(d);
+assert.match(stock.$("positions").innerHTML,/class='scroll position-scroll'[^>]*tabindex='0'><table>[\s\S]*<\/table><\/div>/);
 assert.match(stock.$("chartnote").textContent,/1 筆沒有對應/);
 assert.equal(stock.marks().length,3,"historical day marker lands on correct day, missing day skipped");
 assert.ok(stock.marks()[0][2]>stock.marks()[2][2],"yesterday on earlier daily candle");
