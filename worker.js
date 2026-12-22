@@ -119,6 +119,7 @@ canvas{width:100%;display:block}
 .ocard .ogrid{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;margin-top:6px;font-size:13px}
 .ocard .ogrid span{color:var(--muted);font-size:12px}
 .ocard .ogrid b{font-size:15px}
+.fill-jump{margin-top:8px;border:1px solid #777250;border-radius:6px;background:transparent;color:#ffe38c;padding:6px 9px;cursor:pointer;font:inherit;font-size:13px}.fill-jump:hover,.fill-jump:focus-visible{border-color:#ffe38c;background:#ffe38c1a}#stockFillNote,#cryptoFillNote{margin:8px 0 0;color:#ffe38c;overflow-wrap:anywhere}#stockFillNote:empty,#cryptoFillNote:empty{display:none}
 .ocard .oreason{margin-top:6px;font-size:12px;color:var(--muted);line-height:1.6}
 .emptybox{border:1px dashed var(--line);border-radius:10px;padding:16px;text-align:center;font-size:15px;font-weight:700;line-height:1.8}
 .emptybox .small{font-weight:400}
@@ -142,9 +143,9 @@ summary{cursor:pointer;color:var(--ink);font-size:13px;font-weight:700}
   </div>
   <div class="col col-c">
     <div class="panel"><h2>台股帳戶資金水位 · 本金還剩多少</h2><div class="funds" id="funds"></div></div>
-    <div class="panel"><h2 id="ktitle">K 線圖</h2>
+    <div class="panel"><h2 id="ktitle" tabindex="-1">K 線圖</h2>
       <div class="btnrow" style="margin-bottom:8px"><button class="tgl mini on" id="kDay">日 K</button><button class="tgl mini" id="kMin">今日分 K（5 分鐘）</button></div>
-      <canvas id="chart" height="300"></canvas><div class="small" id="chartnote"></div></div>
+      <canvas id="chart" height="300"></canvas><div class="small" id="chartnote"></div><p class="small" id="stockFillNote" role="status"></p></div>
     <div class="panel" style="border:2px solid var(--blue)"><h2 style="font-size:16px;color:var(--blue)">🔍 Muse 怎麼分析（白話）</h2><div id="analysis" style="font-size:14px;line-height:1.9">載入中…</div></div>
     <div class="panel"><h2>台股帳戶目前持倉 / 損益</h2><div id="positions"></div></div>
     <div class="panel" style="border:2px solid var(--blue)"><h2 style="font-size:16px;color:var(--blue)">🧾 台股帳戶下單紀錄（下了什麼單）</h2><div id="orders"></div></div>
@@ -207,25 +208,81 @@ function drawChart(r){
   if(vmax>0){ctx.fillStyle="#3a4a63";var bw=Math.max(1,(W-56)/ser.length*0.7);ser.forEach(function(p,i){if(!p.vol_lots)return;var h=vh*p.vol_lots/vmax;ctx.fillRect(X(i)-bw/2,vy+vh-h,bw,h)})}
   ctx.fillStyle="#7d8aa0";ctx.fillText(ser[0].t,8,H-2);var lt=ser[ser.length-1].t;ctx.fillText(lt,W-48-ctx.measureText(lt).width,H-2);
 }
-function drawK(r,orders){
+var stockSelection=null;
+var stockClock=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+function stockDate(s){
+  var v=String(s||"").replace(/-/g,"");
+  if(!/^[0-9]{8}$/.test(v))return "";
+  var iso=v.slice(0,4)+"-"+v.slice(4,6)+"-"+v.slice(6,8), t=Date.parse(iso+"T00:00:00Z");
+  return Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===iso?v:"";
+}
+function stockStamp(s){
+  var m=/^([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{2}:[0-9]{2})(:[0-9]{2})?([.][0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})?$/.exec(String(s||""));
+  if(!m||!stockDate(m[1])||!stockMinute(m[2],true)||m[3]&&+m[3].slice(1)>59)return null;
+  var ms=Date.parse(m[1]+"T"+m[2]+(m[3]||":00")+(m[4]||"")+(m[5]||"+08:00"));
+  if(!Number.isFinite(ms))return null;
+  var full=stockClock.format(ms);
+  return {day:full.slice(0,10).replace(/-/g,""), minute:full.slice(11,16), full:full};
+}
+function stockMinute(s,keepMinute){
+  var m=/^([0-9]{2}):([0-9]{2})$/.exec(String(s||""));
+  if(!m||+m[1]>23||+m[2]>59)return "";
+  return keepMinute?s:m[1]+":"+String(Math.floor(+m[2]/5)*5).padStart(2,"0");
+}
+function stockTradeKey(t){return JSON.stringify([t.symbol,t.time,t.side,t.fill_price,t.shares,t.reason||null]);}
+function stockCandleIndex(candles,t,mode){
+  var ts=stockStamp(t.time);if(!ts)return -1;
+  var bucket=stockMinute(ts.minute);
+  return candles.findIndex(function(c){return c.day===ts.day&&(mode==="day"||c.t===bucket)});
+}
+function describeStockSelection(row,candles){
+  var t=stockSelection;if(!t)return "";
+  var i=t.symbol===row.symbol?stockCandleIndex(candles,t,KMODE):-1, ts=stockStamp(t.time);
+  var head=t.symbol+" · "+(ts?ts.full+" 台北時間":"成交時間未取得")+" · "+(t.reason||t.status||"未記錄成交原因");
+  return head+" ｜ "+(i>=0?("對應 "+candles[i].t+" K 線"):(t.symbol!==row.symbol?"此標的未出現在目前快照，K 線未標記":"目前圖表沒有對應 K 線，成交未標記"));
+}
+function readStockFill(t,d){
+  stockSelection=t;SEL=t.symbol;ordTouched=false;
+  var s=d.snapshot, row=(s.scan_board||[]).find(function(r){return r.symbol===t.symbol});
+  var stamp=stockStamp(t.time);
+  KMODE=row&&stamp&&stamp.day===stockDate(s.date)&&(row.series||[]).some(function(p){
+    return p.price!==null&&p.price!==undefined&&stockMinute(p.t)===stockMinute(stamp.minute);
+  })?"min":"day";
+  $("kDay").className="tgl mini"+(KMODE==="day"?" on":"");
+  $("kMin").className="tgl mini"+(KMODE==="min"?" on":"");
+  render(d);var title=$("ktitle");title.focus({preventScroll:true});title.scrollIntoView({block:"start"});
+}
+function stockCandles(r,day,mode){
+  if(mode==="day"){
+    var candles=(r.daily||[]).filter(function(c){return c.close&&stockDate(c.date)}).map(function(c){
+      var d=stockDate(c.date);return {day:d,t:d.slice(4,6)+"/"+d.slice(6,8),o:c.open,h:c.high,l:c.low,c:c.close,v:(c.vol_shares||0)/1000};
+    });
+    if(r.price&&day&&!candles.some(function(c){return c.day===day})){
+      var label=day.slice(4,6)+"/"+day.slice(6,8);
+      candles.push({day:day,t:label+"*",o:r.open||r.price,h:r.high||r.price,l:r.low||r.price,c:r.price,v:r.cum_vol_lots||0});
+    }
+    return candles.sort(function(a,b){return a.day.localeCompare(b.day)});
+  }
+  if(!day)return [];
+  var buckets={};
+  (r.series||[]).forEach(function(p){
+    var key=stockMinute(p.t);if(!key||p.price===null||p.price===undefined)return;
+    var b=buckets[key];if(!b)b=buckets[key]={day:day,t:key,o:p.price,h:p.price,l:p.price,c:p.price,v:0};
+    b.h=Math.max(b.h,p.price);b.l=Math.min(b.l,p.price);b.c=p.price;b.v+=p.vol_lots||0;
+  });
+  return Object.keys(buckets).sort().map(function(k){return buckets[k]});
+}
+function drawK(r,orders,snapshotDay){
   var cv=$("chart"),ctx=cv.getContext("2d");var W=cv.clientWidth||600,H=300;var dpr=window.devicePixelRatio||1;
   cv.width=W*dpr;cv.height=H*dpr;ctx.scale(dpr,dpr);ctx.clearRect(0,0,W,H);
-  var candles=[],label="";
-  if(KMODE==="day"){
-    candles=(r.daily||[]).filter(function(c){return c.close}).map(function(c){return{t:c.date.slice(4,6)+"/"+c.date.slice(6,8),o:c.open,h:c.high,l:c.low,c:c.close,v:(c.vol_shares||0)/1000}});
-    if(r.price&&candles.length){var today=new Date();var td=String(today.getMonth()+1).padStart(2,"0")+"/"+String(today.getDate()).padStart(2,"0");
-      if(candles[candles.length-1].t!==td)candles.push({t:td+"*",o:r.open||r.price,h:r.high||r.price,l:r.low||r.price,c:r.price,v:r.cum_vol_lots||0});}
-    label="日 K（近 "+candles.length+" 個交易日，* 為今日盤中）";
-  }else{
-    var ser=(r.series||[]).filter(function(p){return p.price!==null&&p.price!==undefined}),buckets={};
-    ser.forEach(function(p){var hm=p.t.split(":");var key=hm[0]+":"+String(Math.floor(+hm[1]/5)*5).padStart(2,"0");
-      var b=buckets[key];if(!b){b=buckets[key]={t:key,o:p.price,h:p.price,l:p.price,c:p.price,v:0}}
-      b.h=Math.max(b.h,p.price);b.l=Math.min(b.l,p.price);b.c=p.price;b.v+=p.vol_lots||0;});
-    candles=Object.keys(buckets).sort().map(function(k){return buckets[k]});
-    label="今日 5 分鐘 K（引擎每分鐘取樣彙整，非交易所逐筆 K）";
-  }
+  var candles=stockCandles(r,stockDate(snapshotDay),KMODE);
+  var label=KMODE==="day"?"日 K（近 "+candles.length+" 個交易日，* 為快照當日盤中）":"快照當日 5 分鐘 K（引擎取樣，非交易所逐筆 K）";
+  var fills=(orders||[]).filter(function(t){return t.symbol===r.symbol});
+  var unmatched=fills.filter(function(t){return stockCandleIndex(candles,t,KMODE)<0}).length;
   $("ktitle").textContent="K 線圖 · "+(r.symbol||"")+" "+(r.name||"")+"（漲紅跌綠）";
-  $("chartnote").textContent=candles.length?label+" · 下方量柱（張）· ▲紅=買進點 ▼綠=賣出點（有下單才標）":"K 線資料未取得（引擎下輪推送後顯示）";
+  $("chartnote").textContent=(candles.length?label+" · ▲買進 ▼賣出（模擬成交）":"K 線資料未取得")
+    +(unmatched?" · "+unmatched+" 筆沒有對應 K 線，未標記":"");
+  $("stockFillNote").textContent=describeStockSelection(r,candles);
   if(!candles.length)return;
   var mn=Math.min.apply(null,candles.map(function(c){return c.l})),mx=Math.max.apply(null,candles.map(function(c){return c.h}));
   if(mx===mn){mx+=0.01;mn-=0.01}var pad=(mx-mn)*0.1;mx+=pad;mn-=pad;
@@ -238,10 +295,11 @@ function drawK(r,orders){
     ctx.beginPath();ctx.moveTo(X(i),Y(c.h));ctx.lineTo(X(i),Y(c.l));ctx.stroke();
     var y1=Y(Math.max(c.o,c.c)),y2=Y(Math.min(c.o,c.c));ctx.fillRect(X(i)-bw/2,y1,bw,Math.max(1,y2-y1));
     if(c.v){var h=vh*c.v/vmax;ctx.globalAlpha=0.55;ctx.fillRect(X(i)-bw/2,vy+vh-h,bw,h);ctx.globalAlpha=1}});
-  (orders||[]).filter(function(t){return t.symbol===r.symbol}).forEach(function(t){
-    var idx=candles.length-1;
-    if(KMODE!=="day"){var hm=(t.time||"").slice(11,16).split(":");var key=hm[0]+":"+String(Math.floor(+hm[1]/5)*5).padStart(2,"0");
-      var j=candles.findIndex(function(c){return c.t===key});if(j>=0)idx=j;}
+  fills.forEach(function(t){
+    var idx=stockCandleIndex(candles,t,KMODE);if(idx<0)return;
+    if(stockSelection&&stockTradeKey(stockSelection)===stockTradeKey(t)){
+      ctx.fillStyle="#f0b90b33";ctx.fillRect(X(idx)-bw/2-3,8,bw+6,ph-8);
+    }
     var buy=t.side==="buy";ctx.fillStyle=buy?"#f6465d":"#2ebd85";ctx.font="bold 14px sans-serif";
     ctx.fillText(buy?"▲":"▼",X(idx)-7,buy?Y(candles[idx].l)+16:Y(candles[idx].h)-6);});
   ctx.fillStyle="#7d8aa0";ctx.font="11px sans-serif";ctx.fillText(candles[0].t,8,H-2);
@@ -328,7 +386,7 @@ function render(d){
   var _ga=s.groupA||{},_gb=s.groupB||{},_orders=[];
   (_ga.orders||_ga.trades||[]).forEach(function(t){_orders.push(t)});
   (_gb.orders||_gb.trades||[]).forEach(function(t){_orders.push(t)});
-  drawK(r,_orders);
+  drawK(r,_orders,s.date);
   // 怎麼分析（白話）
   var leader=board[0]||{},dec0=s.decisions||{};
   function condCount(c){return Object.keys(c||{}).filter(function(k){return c[k]}).length}
@@ -374,8 +432,8 @@ function render(d){
   $("decision").innerHTML="<b>Muse 操作狀態</b>（"+esc((dec.at||"").slice(11,19))+"）<br>A組："+esc(dec.A||ga.last_decision||"—")+"<br>B組："+esc(dec.B||gb.last_decision||"—");
   // 下單紀錄
   var orders=[];
-  (ga.orders||ga.trades||[]).forEach(function(t){t._g="A";orders.push(t)});
-  (gb.orders||gb.trades||[]).forEach(function(t){t._g="B";orders.push(t)});
+  (ga.orders||ga.trades||[]).forEach(function(t){orders.push(Object.assign({_g:"A"},t))});
+  (gb.orders||gb.trades||[]).forEach(function(t){orders.push(Object.assign({_g:"B"},t))});
   orders.sort(function(a,b){return a.time<b.time?1:-1});
   var key=orders.length+"|"+(orders[0]?orders[0].time:"");
   var oh="";
@@ -395,11 +453,15 @@ function render(d){
       +"<div><span>成交價</span><br><b>NT$"+fmt(t.fill_price,2)+"</b></div>"
       +"<div><span>成交金額</span><br><b>NT$"+fmt(amt,0)+"</b></div>"
       +"<div><span>手續費＋稅</span><br><b>NT$"+fmt((t.fee||0)+(t.tax||0),0)+"</b></div>"
-      +"<div><span>"+(isExit?"已實現損益":"狀態")+"</span><br><b class='"+cls(t.pnl)+"'>"+(isExit?("NT$"+sgn(t.pnl,0)):"持有中")+"</b></div>"
-      +"</div><div class='oreason'>原因："+esc(t.reason||t.status||"模擬成交")+" · 訊號價 NT$"+fmt(t.signal_price,2)+" · 滑價 "+fmt(t.slippage,3)+"</div></div>";
+      +"<div><span>"+(isExit?"已實現損益":"狀態")+"</span><br><b class='"+cls(t.pnl)+"'>"+(isExit?("NT$"+sgn(t.pnl,0)):"進場紀錄")+"</b></div>"
+      +"</div><div class='oreason'>原因："+esc(t.reason||t.status||"未記錄成交原因")+" · 訊號價 NT$"+fmt(t.signal_price,2)+" · 滑價 "+fmt(t.slippage,3)+"</div>"
+      +"<button type='button' class='tgl mini fill-jump' data-fill='"+i+"'>查看成交 K 線</button></div>";
   });
   var scanState=s.settled?"今日已結算":((ga.halted&&gb.halted)?"兩組皆已停機":"掃描中 · 等待訊號（訊號成立且通過成本閘門才下單）");
   $("orders").innerHTML=oh||"<div class='emptybox'>尚未下單<br><span class='small'>台股帳戶目前狀態："+scanState+"<br>有下單時，每一筆會出現在這裡（最新置頂）</span></div>";
+  document.querySelectorAll("#orders .fill-jump").forEach(function(btn){
+    btn.onclick=function(){readStockFill(orders[Number(btn.dataset.fill)],d)};
+  });
   if(key!==lastOrdersKey){lastOrdersKey=key;var nr=document.querySelector("#orders .ocard.newest");if(nr){nr.classList.remove("flash-up");void nr.offsetWidth;nr.classList.add("flash-up")}}
   // 日誌與週表
   var log=(d.log||[]).slice(-12).reverse(),lh="";
@@ -561,6 +623,7 @@ nav h1{font-size:22px;margin:0;color:var(--yellow)}
 .ocard .ogrid{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;margin-top:6px;font-size:13px}
 .ocard .ogrid span{color:var(--muted);font-size:12px}
 .ocard .ogrid b{font-size:15px}
+.fill-jump{margin-top:8px;border:1px solid #777250;border-radius:6px;background:transparent;color:#ffe38c;padding:6px 9px;cursor:pointer;font:inherit;font-size:13px}.fill-jump:hover,.fill-jump:focus-visible{border-color:#ffe38c;background:#ffe38c1a}#stockFillNote,#cryptoFillNote{margin:8px 0 0;color:#ffe38c;overflow-wrap:anywhere}#stockFillNote:empty,#cryptoFillNote:empty{display:none}
 .ocard .oreason{margin-top:6px;font-size:12px;color:var(--muted);line-height:1.6}
 .tag{display:inline-block;background:var(--yellow);color:#111;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:800}
 .emptybox{border:1px dashed var(--line);border-radius:10px;padding:16px;text-align:center;font-size:15px;font-weight:700;line-height:1.8}
@@ -599,10 +662,10 @@ form button{background:var(--yellow);color:#111;border:0;border-radius:8px;paddi
   <section class="card"><div class="label">合約帳戶淨損益（含費用）</div><div class="val" id="pnl">—</div><div class="sub" id="pnlSub"></div></section>
   <section class="card"><div class="label">引擎狀態</div><div class="val" id="state" style="font-size:16px;line-height:1.5">尚未連接</div><div class="sub" id="stateSub"></div></section>
 </div>
-<section class="card"><h2 id="ktitle" style="font-size:16px">K 線圖（5 分鐘 K）</h2>
+<section class="card"><h2 id="ktitle" tabindex="-1" style="font-size:16px">K 線圖（5 分鐘 K）</h2>
   <div class="symbtns" id="symbtns"></div>
   <canvas id="kchart" height="300"></canvas>
-  <div class="sub" id="knote">OKX 5 分鐘 K · 下方量柱 · ▲綠=開多/平空點 ▼紅=開空/平多點（有下單才標）</div>
+  <div class="sub" id="knote">等待 OKX 5 分鐘 K · 報價 USDT</div><p class="sub" id="cryptoFillNote" role="status"></p>
 </section>
 <section class="card" style="margin-top:10px;border:2px solid var(--yellow)"><h2 style="font-size:16px">🔍 Muse 怎麼分析（白話）</h2>
   <div id="analysis" style="font-size:14px;line-height:1.9">載入中…</div>
@@ -619,7 +682,7 @@ form button{background:var(--yellow);color:#111;border:0;border-radius:8px;paddi
 </div>
 <section class="card" style="margin-top:10px;border:2px solid var(--yellow)"><h2 style="font-size:16px">🧾 合約帳戶下單紀錄（下了什麼單）</h2>
   <div id="rows"></div>
-  <div class="sub" id="rowsNote">手續費每邊 0.05% 為示意費率，非任何帳戶實際費率。最新一筆置頂。</div>
+  <div class="sub" id="rowsNote">成交價格、費用與逐筆損益以 USDT 計；頁首帳本以新台幣計。手續費每邊 0.05% 為示意費率，非任何帳戶實際費率。最新一筆置頂。</div>
 </section>
 <section class="card" style="margin-top:10px"><h2>下一輪虛擬本金（設定草稿）</h2>
   <form id="capitalForm">
@@ -638,6 +701,45 @@ function when(ts){return Number.isFinite(ts)?new Date(ts).toLocaleString("zh-TW"
 var SYMS=["BTC-USDT-SWAP","ETH-USDT-SWAP","SOL-USDT-SWAP","XRP-USDT-SWAP","DOGE-USDT-SWAP"];
 var KSEL=null,lastSnap=null;
 function esc(s){return String(s===null||s===undefined?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;")}
+var cryptoSelection=null;
+var cryptoClock=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+function cryptoCandleIndex(candles,t){
+  var time=t.time;if(!Number.isFinite(time))return -1;
+  return candles.findIndex(function(c){return Number.isFinite(c.ts)&&time>=c.ts&&time<c.ts+300000});
+}
+function cryptoTradeKey(t){return JSON.stringify([t.symbol,t.time,t.kind,t.side,t.price,t.contracts,t.reason||null]);}
+function cryptoLifecycle(trades,p){
+  var state=new Map(), open=new Map();
+  trades.map(function(t,i){return {t:t,i:i}}).filter(function(e){return Number.isFinite(e.t.time)&&e.t.symbol&&(e.t.side===1||e.t.side===-1)})
+    .sort(function(a,b){return a.t.time-b.t.time||a.i-b.i}).forEach(function(e){
+      var t=e.t,key=t.symbol+"|"+t.side;
+      if(t.kind==="open"){
+        var queue=open.get(key)||[];queue.push(t);open.set(key,queue);
+      }else if(t.kind==="close"){
+        var queue=open.get(key)||[];
+        if(queue.length===1){state.set(queue[0],"已平倉");open.delete(key);}
+        else if(queue.length>1){open.delete(key);}
+      }
+    });
+  if(p&&Number.isFinite(p.opened_at)){
+    var matches=trades.filter(function(t){
+      return t.kind==="open"&&t.symbol===p.symbol&&t.side===p.side&&t.time===p.opened_at&&!state.has(t);
+    });
+    if(matches.length===1)state.set(matches[0],"持有中（見上方持倉）");
+  }
+  return state;
+}
+function describeCryptoSelection(sym,candles){
+  var t=cryptoSelection;if(!t)return "";
+  var i=t.symbol===sym?cryptoCandleIndex(candles,t):-1;
+  var ts=Number.isFinite(t.time)?cryptoClock.format(t.time)+" 台北時間":"成交時間未取得";
+  return t.symbol.replace("-USDT-SWAP","")+" · "+ts+" · "+(t.reason||"未記錄成交原因")+" ｜ "+
+    (i>=0?("對應 "+cryptoClock.format(candles[i].ts).slice(11,16)+" 的 5 分 K"):"目前圖表沒有對應 K 線，成交未標記");
+}
+function readCryptoFill(t,s){
+  cryptoSelection=t;KSEL=t.symbol;render(s);
+  var title=$("ktitle");title.focus({preventScroll:true});title.scrollIntoView({block:"start"});
+}
 function drawCryptoK(s){
   var sym=KSEL||(s.position&&s.position.symbol)||"BTC-USDT-SWAP";KSEL=sym;
   var btns=$("symbtns");btns.replaceChildren();
@@ -647,8 +749,13 @@ function drawCryptoK(s){
   var cv=$("kchart"),ctx=cv.getContext("2d");var W=cv.clientWidth||600,H=300;var dpr=window.devicePixelRatio||1;
   cv.width=W*dpr;cv.height=H*dpr;ctx.scale(dpr,dpr);ctx.clearRect(0,0,W,H);
   var candles=((s.candles||{})[sym]||[]).map(function(c){return{ts:c[0],o:c[1],h:c[2],l:c[3],c:c[4],v:c[5]}});
-  if(!candles.length){$("knote").textContent="K 線資料未取得（引擎下輪推送後顯示）";return}
-  $("knote").textContent="OKX 5 分鐘 K（近 "+candles.length+" 根）· 下方量柱 · ▲綠=買入點 ▼紅=賣出點（有下單才標）";
+  candles.sort(function(a,b){return a.ts-b.ts});
+  var fills=(s.trades||[]).filter(function(t){return t.symbol===sym});
+  var unmatched=fills.filter(function(t){return cryptoCandleIndex(candles,t)<0}).length;
+  $("knote").textContent=(candles.length?"OKX 5 分鐘 K（近 "+candles.length+" 根）· 報價 USDT · ▲買入 ▼賣出（模擬成交）":"K 線資料未取得")
+    +(unmatched?" · "+unmatched+" 筆沒有對應 K 線，未標記":"");
+  $("cryptoFillNote").textContent=describeCryptoSelection(sym,candles);
+  if(!candles.length)return;
   var mn=Math.min.apply(null,candles.map(function(c){return c.l})),mx=Math.max.apply(null,candles.map(function(c){return c.h}));
   if(mx===mn){mx*=1.001;mn*=0.999}var pad=(mx-mn)*0.1;mx+=pad;mn-=pad;
   var ph=H*0.76,vh=H*0.16,vy=H*0.82,plotW=W-76;
@@ -660,9 +767,11 @@ function drawCryptoK(s){
     ctx.beginPath();ctx.moveTo(X(i),Y(c.h));ctx.lineTo(X(i),Y(c.l));ctx.stroke();
     var y1=Y(Math.max(c.o,c.c)),y2=Y(Math.min(c.o,c.c));ctx.fillRect(X(i)-bw/2,y1,bw,Math.max(1,y2-y1));
     if(c.v){var h=vh*c.v/vmax;ctx.globalAlpha=0.55;ctx.fillRect(X(i)-bw/2,vy+vh-h,bw,h);ctx.globalAlpha=1}});
-  (s.trades||[]).filter(function(t){return t.symbol===sym}).forEach(function(t){
-    var idx=candles.length-1,best=1e18;
-    candles.forEach(function(c,i){var d=Math.abs(c.ts-t.time);if(d<best){best=d;idx=i}});
+  fills.forEach(function(t){
+    var idx=cryptoCandleIndex(candles,t);if(idx<0)return;
+    if(cryptoSelection&&cryptoTradeKey(cryptoSelection)===cryptoTradeKey(t)){
+      ctx.fillStyle="#f0b90b33";ctx.fillRect(X(idx)-bw/2-3,8,bw+6,ph-8);
+    }
     var buy=(t.kind==="open"&&t.side===1)||(t.kind==="close"&&t.side===-1);
     ctx.fillStyle=buy?"#0ecb81":"#f6465d";ctx.font="bold 14px sans-serif";
     ctx.fillText(buy?"▲":"▼",X(idx)-7,buy?Y(candles[idx].l)+16:Y(candles[idx].h)-6);});
@@ -729,7 +838,7 @@ function render(s){
     box.className="empty";box.textContent="目前無持倉";
   }
   var rb=$("rows");rb.replaceChildren();
-  var trades=(s.trades||[]).slice(-80).reverse();
+  var trades=(s.trades||[]).slice(-80).reverse(), lifecycle=cryptoLifecycle(s.trades||[],p);
   if(!trades.length){
     rb.innerHTML="<div class='emptybox'>尚未下單<br><span class='sub'>合約帳戶目前狀態："+esc(s.status||"等待訊號")+"<br>有下單時，每一筆會出現在這裡（最新置頂）</span></div>";
   }
@@ -747,8 +856,11 @@ function render(s){
       +"<div><span>成交價</span><br><b>"+px(t.price)+" USDT</b></div>"
       +"<div><span>手續費</span><br><b>"+fmt(t.fee,5)+" USDT</b></div>"
       +"<div><span>"+(open?"狀態":"已實現損益")+"</span><br><b class='"+(Number.isFinite(t.net)?(t.net>=0?"long":"short"):"")+"'>"
-      +(open?"持有中（見上方持倉）":(Number.isFinite(t.net)?((t.net>=0?"+":"")+fmt(t.net,4)+" USDT"):"未取得"))+"</b></div>"
-      +"</div><div class='oreason'>原因："+esc(t.reason||(open?"趨勢訊號成立（EMA8/20 與 15 分鐘漲跌同時達標）":"—"))+"</div>";
+      +(open?(lifecycle.get(t)||"開倉紀錄 · 未確認是否平倉"):(Number.isFinite(t.net)?((t.net>=0?"+":"")+fmt(t.net,4)+" USDT"):"未取得"))+"</b></div>"
+      +"</div><div class='oreason'>原因："+esc(t.reason||"未記錄成交原因")+"</div>";
+    if(t.symbol){
+      var jump=document.createElement("button");jump.type="button";jump.className="fill-jump";jump.textContent="查看成交 K 線";jump.onclick=function(){readCryptoFill(t,s)};d.append(jump);
+    }
     rb.append(d);
   });
   if(s.model)$("model").textContent="成交模型："+s.model+"。僅供研究模擬，不構成投資建議。";
