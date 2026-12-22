@@ -84,6 +84,7 @@ th,td{padding:5px 4px;border-bottom:1px solid var(--line);text-align:right;white
 th:first-child,td:first-child{text-align:left}th{color:var(--muted);font-weight:600;font-size:11px}
 tr.sel td{background:#1c2534}tr.click{cursor:pointer}
 .scroll{overflow-x:auto}
+.position-scroll{max-width:100%}.position-scroll:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .book td{border-bottom:1px solid #1a2029}
 .vbar{display:inline-block;height:9px;vertical-align:middle;border-radius:2px}
 .midrow td{background:var(--panel2);font-weight:700}
@@ -332,7 +333,7 @@ function posHtml(title,g){
   if(!g)return "";
   var h="<div style='margin-bottom:8px'><b>"+title+"</b> <span class='small'>進場 "+(g.entries_today||0)+"/3 · "+(g.halted?("已停機："+esc(g.halted)):"運行中")+"</span>";
   if(g.position_shares){
-    h+="<table><thead><tr><th>標的</th><th>方向</th><th>股數</th><th>均價(含費)</th><th>現價</th><th>未實現損益</th><th>報酬率</th><th>兩平價(估)</th></tr></thead><tbody><tr><td>"+esc(g.position_symbol)+"</td><td>"+(g.position_side==="short"?"做空（先賣後買）":"做多（先買後賣）")+"</td><td>"+g.position_shares+"</td><td>"+fmt(g.position_avg_cost,3)+"</td><td>"+fmt(g.current_price,2)+"</td><td class='"+cls(g.unrealized)+"'>"+sgn(g.unrealized,0)+"</td><td class='"+cls(g.return_pct)+"'>"+sgn(g.return_pct,2)+"%</td><td>"+fmt(g.breakeven_price,2)+"</td></tr></tbody></table>";
+    h+="<div class='scroll position-scroll' role='region' aria-label='持倉明細，可左右捲動' tabindex='0'><table><thead><tr><th>標的</th><th>方向</th><th>股數</th><th>均價(含費)</th><th>現價</th><th>未實現損益</th><th>報酬率</th><th>兩平價(估)</th></tr></thead><tbody><tr><td>"+esc(g.position_symbol)+"</td><td>"+(g.position_side==="short"?"做空（先賣後買）":"做多（先買後賣）")+"</td><td>"+g.position_shares+"</td><td>"+fmt(g.position_avg_cost,3)+"</td><td>"+fmt(g.current_price,2)+"</td><td class='"+cls(g.unrealized)+"'>"+sgn(g.unrealized,0)+"</td><td class='"+cls(g.return_pct)+"'>"+sgn(g.return_pct,2)+"%</td><td>"+fmt(g.breakeven_price,2)+"</td></tr></tbody></table></div>";
   }else h+="<div class='small'>目前空手</div>";
   h+="<div class='small'>已實現損益 <b class='"+cls(g.realized_pnl)+"'>NT$"+sgn(g.realized_pnl,0)+"</b> · 可用現金 NT$"+fmt(g.cash_available,0)+" · 總權益 NT$"+fmt(g.equity,0)+"</div></div>";
   return h;
