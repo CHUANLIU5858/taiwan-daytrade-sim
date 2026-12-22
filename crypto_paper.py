@@ -105,18 +105,21 @@ def step(s,now,quotes,metas,signals,funding):
         s['trades'].append(dict(kind='open',symbol=sym,side=side,contracts=amount,price=px,quote_ts=q['ts'],time=now,fee=fee,candle_ts=candle_ts));s['status']='Opened (paper only)';return s
     s['status']='No eligible entry';return s
 
-def initial(fx,now):
-    return dict(version='crypto-paper-v0.1',initial_twd=START_TWD,initial_usdt=START_TWD/fx,initial_fx=fx,started=now,cash=START_TWD/fx,position=None,trades=[],used_quotes={},used_signals={},day=None,daily_entries=0)
+def initial(fx,now,capital=START_TWD):
+    if not isinstance(capital,(int,float)) or not math.isfinite(capital) or not 1<=capital<=10000000:raise ValueError("Invalid virtual capital")
+    return dict(version='crypto-paper-v0.1',initial_twd=capital,initial_usdt=capital/fx,initial_fx=fx,started=now,cash=capital/fx,position=None,trades=[],used_quotes={},used_signals={},day=None,daily_entries=0)
 
-def snapshot(path):
+def snapshot(path,capital=None):
     # Atomic file; use one runner only. No reset on restart.
     now=lambda:int(time.time()*1000)
     errors={}; quotes={}; meta={}; signals={}; funding={}; fx=None
     try:
         f=get(MAX); fx=positive(f['last']); assert fresh(int(f['at'])*1000,now())
     except Exception as e: errors['fx']=str(e);fx=None
-    if path.exists(): s=json.loads(path.read_text())
-    elif fx: s=initial(fx,now())
+    if path.exists():
+        s=json.loads(path.read_text())
+        if capital is not None and capital!=s['initial_twd']:raise ValueError('Existing experiment cannot be reset; use a new state file')
+    elif fx: s=initial(fx,now(),START_TWD if capital is None else capital)
     else: return {'status':'No FX; account not initialized','errors':errors}
     try:
         for x in okx('/api/v5/market/tickers?instType=SWAP'):
@@ -160,12 +163,15 @@ def selftest():
     s=initial(32,t);step(s,t,{'X':dict(q,ts=t-500000)},{'X':m},{'X':(1,.01,t-300000)},{'X':f});assert not s['trades']
     s=initial(32,t);step(s,t,{'X':q},{'X':dict(m,minSz=100)},{'X':(1,.01,t-300000)},{'X':f});assert not s['trades']
     s=initial(32,t);step(s,t,{'X':q},{'X':m},{'X':(1,.01,t-300000)},{'X':f});step(s,t+4*3600000,{}, {}, {}, {});assert s['position']['funding_unpriced'] and equity(s,q) is None
-    print('PASS: long, short, fee reconciliation, exposure cap, stale quote, min size, funding unknown')
+    assert initial(32,t,2500)['cash']==2500/32
+    try: initial(32,t,-5);assert False
+    except ValueError:pass
+    print('PASS: configurable capital; long, short, fee reconciliation, exposure cap, stale quote, min size, funding unknown')
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--state',type=Path,default=Path('crypto-paper-state.json'));p.add_argument('--self-test',action='store_true');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--state',type=Path,default=Path('crypto-paper-state.json'));p.add_argument('--self-test',action='store_true');p.add_argument('--capital-twd',type=float,help='New experiment only; existing account cannot be reset');a=p.parse_args()
     if a.self_test:selftest()
     else:
         import fcntl
         a.state.parent.mkdir(parents=True,exist_ok=True)
         with open(str(a.state)+'.lock','a') as lock:
-            fcntl.flock(lock,fcntl.LOCK_EX);print(json.dumps(snapshot(a.state),ensure_ascii=False))
+            fcntl.flock(lock,fcntl.LOCK_EX);print(json.dumps(snapshot(a.state,a.capital_twd),ensure_ascii=False))
