@@ -606,7 +606,15 @@ def run_group(st, key, board, quotes, t, hm):
     return note
 
 def summarize_group(g):
-    trades = g["trades"]
+    trades = []
+    for t in g["trades"]:
+        t = dict(t)
+        if not t.get("symbol"):
+            t["symbol"] = "00406A"  # V1.2 舊成交僅交易 00406A
+        if not t.get("direction"):
+            # 進場 buy=做多/sell=做空；出場 sell=平多/buy=平空
+            t["direction"] = "long" if (t.get("side") == "buy") != ("pnl" in t) else "short"
+        trades.append(t)
     exits = [t for t in trades if "pnl" in t]
     wins = [t for t in exits if t.get("pnl", 0) > 0]
     eq = [e["pnl"] for e in g["equity_curve"]] or [0.0]
@@ -619,8 +627,10 @@ def summarize_group(g):
     return {
         "rule": g["rule"], "daily_pnl": g["realized_pnl"], "entries": g["entries_today"],
         "trade_count": len(trades), "exit_count": len(exits),
-        "long_entries": sum(1 for t in trades if t.get("direction") == "long" and t["side"] == "buy"),
-        "short_entries": sum(1 for t in trades if t.get("direction") == "short" and t["side"] == "sell"),
+        "long_entries": sum(1 for t in trades if t.get("direction") == "long" and t["side"] == "buy"
+                            and "pnl" not in t and t.get("order_seq", 1) == 1),
+        "short_entries": sum(1 for t in trades if t.get("direction") == "short" and t["side"] == "sell"
+                             and "pnl" not in t and t.get("order_seq", 1) == 1),
         "symbols_traded": sorted({t["symbol"] for t in trades}),
         "win_rate": (len(wins) / len(exits)) if exits else None,
         "max_drawdown": round(mdd, 2), "total_fees": total_fees, "total_tax": total_tax,
@@ -828,6 +838,10 @@ def settle():
         "open_position": ga["open_position"], "trades": ga["trades"],
         "group_a": ga, "group_b": gb,
         "shadow70": gb, "notes": st["notes"], "settled_at": now_tw().isoformat(),
+        "scan_board": [{k: r.get(k) for k in ("rank", "symbol", "name", "price", "score", "rsi", "obi",
+                        "long_signal", "short_signal", "expected_move_pct", "breakeven_pct",
+                        "net_edge_pct", "gate_ok", "status", "quote_time")} for r in st.get("scan_board", [])],
+        "last_decisions": st.get("last_decisions"),
     }
     p = os.path.join(SIM_DIR, f"settlement-{st['date']}.json")
     with open(p, "w", encoding="utf-8") as f:
@@ -885,6 +899,98 @@ def weekly_summary():
     print(json.dumps({"A_total_pnl": ga["total_pnl"], "B_total_pnl": gb["total_pnl"],
                       "A_cost": ga["cost_total"], "B_cost": gb["cost_total"]}, ensure_ascii=False))
 
+def _space_payload(st):
+    """組裝私人 Space engine_push 快照（每子輪一份，排程依序推送）。"""
+    board = st.get("scan_board") or []
+    primary = board[0] if board else {}
+    a, b = st["groups"]["A"], st["groups"]["B"]
+    prices = {r["symbol"]: r["price"] for r in board if r.get("price") is not None}
+    def norm_trades(trades):
+        out = []
+        for i, t in enumerate(trades or []):
+            t = dict(t)
+            tm = str(t.get("time") or "")
+            if len(tm) > 19:
+                tm = tm[:19]
+            t["time"] = tm
+            if not t.get("reason"):
+                t["reason"] = t.get("signal") or "模擬成交"
+            if not t.get("round_no"):
+                t["round_no"] = (i // 2) + 1
+            if not t.get("symbol"):
+                t["symbol"] = "00406A"  # V1.2 舊成交僅交易 00406A
+            if not t.get("direction"):
+                t["direction"] = "long"
+            out.append(t)
+        return out
+    def grp(g):
+        p = g["position"]
+        return {"position_shares": p["shares"] if p else 0,
+                "position_avg_cost": p["avg_cost"] if p else None,
+                "position_symbol": p["symbol"] if p else None,
+                "position_side": p["side"] if p else None,
+                "entries_today": g["entries_today"], "realized_pnl": g["realized_pnl"],
+                "halted": g["halted"], "trades": norm_trades(g["trades"])}
+    ga, gb = grp(a), grp(b)
+    top3 = "、".join(f"{r['symbol']}淨邊際{r['net_edge_pct']}%" if r.get("net_edge_pct") is not None
+                     else f"{r['symbol']}未取得" for r in board[:3])
+    def pos_txt(g):
+        p = g["position"]
+        return f"持倉{p['symbol']}{'做多' if p['side']=='long' else '做空'}{p['shares']}股" if p else "未進場"
+    log_line = (f"{now_tw().strftime('%H:%M:%S')} 掃描榜首{top3}；A組{pos_txt(a)}、損益{a['realized_pnl']}；"
+                f"B組{pos_txt(b)}、損益{b['realized_pnl']}" + (f"（{b['halted']}）" if b["halted"] else "") +
+                f"（行情{(primary.get('quote_time') or '').split(' ')[-1]}，MIS約5秒延遲）")
+    ga_full, gb_full = _group_snapshot(st, prices)
+    for gg in (ga_full, gb_full):
+        gg["trades"] = norm_trades(gg.get("trades"))
+        gg["orders"] = norm_trades(gg.get("orders"))
+        gg["equity_curve"] = [{"time": str(e.get("time") or "")[:19], "equity": e.get("equity")}
+                              for e in gg.get("equity_curve", [])]
+    watchlist = [{**{k: r.get(k) for k in ("symbol", "name", "price", "vwap", "score", "rsi", "obi",
+                    "long_signal", "short_signal", "affordable_shares", "breakeven_pct",
+                    "expected_move_pct", "net_edge_pct", "gate_ok", "status", "note",
+                    "open", "high", "low", "prev_close", "cum_vol_lots", "change", "change_pct",
+                    "bid1", "ask1", "bids", "asks", "bid_vols", "ask_vols", "vol_ratio",
+                    "factors", "conds_long", "conds_short", "quote_time", "rank")},
+                    "series": (st.get("symbols_state", {}).get(r["symbol"], {}) or {}).get("series", [])[-300:]}
+                   for r in board]
+    return {
+        "run_time": now_tw().isoformat(timespec="seconds"), "quote_time": primary.get("quote_time"),
+        "symbol": primary.get("symbol"), "price": primary.get("price"), "vwap": primary.get("vwap"),
+        "score": primary.get("score"), "factors": primary.get("factors") or {},
+        "conditions": primary.get("conds_long") or {}, "conditions_short": primary.get("conds_short") or {},
+        "position_shares": ga["position_shares"], "position_avg_cost": ga["position_avg_cost"],
+        "position_symbol": ga["position_symbol"], "position_side": ga["position_side"],
+        "entries_today": ga["entries_today"], "realized_pnl": ga["realized_pnl"],
+        "halted": ga["halted"], "status": "running",
+        "scan_board": [{k: r.get(k) for k in ("rank", "symbol", "name", "price", "vwap", "score", "rsi", "obi",
+                        "long_signal", "short_signal", "affordable_shares", "breakeven_pct",
+                        "expected_move_pct", "net_edge_pct", "gate_ok", "status")} for r in board],
+        "group_b": gb, "trades": norm_trades(a["trades"]), "log_line": log_line,
+        "watchlist": watchlist,
+        "decisions": ({**st["last_decisions"], "at": str(st["last_decisions"].get("at") or "")[:19]}
+                      if st.get("last_decisions") else None),
+        "groupA": ga_full, "groupB": gb_full, "capital": CFG["capital"],
+    }
+
+def run3():
+    """每分鐘排程內做 3 輪檢查（約每 20 秒一輪）：每輪掃描/交易/推送公開頁，
+    並把 Space 快照依序存入 space_payloads.json 供排程逐輪推送。"""
+    payloads = []
+    for i in range(3):
+        before = (load_state() or {}).get("last_run")
+        run()
+        st = load_state()
+        # 盤外守衛跳過時 last_run 不變：不產生 payload，避免舊狀態包裝成新快照
+        if st.get("scan_board") and st.get("last_run") != before:
+            payloads.append(_space_payload(st))
+        if i < 2:
+            time.sleep(20)
+    p = os.path.join(SIM_DIR, "space_payloads.json")
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(payloads, f, ensure_ascii=False)
+    print(json.dumps({"run3_payloads": len(payloads), "path": p}, ensure_ascii=False))
+
 def _acquire_lock():
     """避免排程重疊時兩個引擎程序同時寫狀態檔。"""
     import fcntl
@@ -904,6 +1010,12 @@ if __name__ == "__main__":
             print("another engine run in progress, skip")
         else:
             run()
+    elif cmd == "run3":
+        _lock = _acquire_lock()
+        if _lock is None:
+            print("another engine run in progress, skip")
+        else:
+            run3()
     elif cmd == "settle": settle()
     elif cmd == "status":
         st = load_state()

@@ -115,7 +115,7 @@ summary{cursor:pointer;color:var(--ink);font-size:13px;font-weight:700}
 @media(max-width:1000px){.layout{grid-template-columns:1fr 1fr}.col-c{grid-column:1/-1;order:-1}}
 @media(max-width:640px){.layout{grid-template-columns:1fr}.funds{grid-template-columns:1fr}.qprice{font-size:22px}}
 </style></head><body>
-<div class="topbar"><h1>台股當沖模擬終端</h1><span id="badge" class="badge off">載入中</span><span class="small" id="updated"></span><span class="small">真行情假下單 · 不連券商 · 本金 NT$1,000 · 12/21–12/24（12/25 休市）</span></div>
+<div class="topbar"><h1>台股當沖模擬終端</h1><a href="/crypto" style="color:var(--amber);font-size:13px;font-weight:700;text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:4px 12px">合約頁（幣安風）↗</a><span id="badge" class="badge off">載入中</span><span class="small" id="updated"></span><span class="small">真行情假下單 · 不連券商 · 本金 NT$1,000 · 12/21–12/24（12/25 休市）</span></div>
 <div class="quote" id="quotestrip"></div>
 <div class="layout">
   <div class="col">
@@ -348,9 +348,236 @@ function load(){fetch("/api/state").then(function(r){return r.json()}).then(func
 load();setInterval(load,5000);
 </script></body></html>`;
 
+// ===== 加密合約模擬頁（幣安風格，Dog 定案 dog/crypto-paper-v0.1 規則整合）=====
+// 獨立 NT$1,000 紙上帳戶，KV key crypto:latest 與台股帳本隔離。
+// 只顯示引擎快照：真行情（OKX 公開報價取樣）假成交，不連交易所、不下真單。
+
+async function handleCryptoPush(request, env) {
+  const token = request.headers.get("x-push-token") || "";
+  if (!env.PUSH_TOKEN || token !== env.PUSH_TOKEN) return json({ ok: false, error: "unauthorized" }, 401);
+  let data;
+  try { data = await request.json(); } catch (e) { return json({ ok: false, error: "bad json" }, 400); }
+  if (!data || typeof data !== "object" || !Number.isFinite(data.updated_at)
+      || !Number.isFinite(data.initial_twd) || data.initial_twd < 1
+      || data.initial_twd > 10000000 || !Array.isArray(data.trades)
+      || typeof data.status !== "string") {
+    return json({ ok: false, error: "bad snapshot" }, 400);
+  }
+  const old = await env.SIM.get("crypto:latest");
+  if (old && JSON.parse(old).updated_at >= data.updated_at) {
+    return json({ ok: false, error: "stale snapshot" }, 409);
+  }
+  const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+  const sym = (x) => (typeof x === "string" && /^[A-Z0-9]+-USDT-SWAP$/.test(x) ? x : null);
+  const quotes = {};
+  for (const [k, q] of Object.entries(data.quotes || {})) {
+    if (sym(k) && q && typeof q === "object") {
+      quotes[k] = { ts: num(q.ts), bid: num(q.bid), ask: num(q.ask), last: num(q.last) };
+    }
+  }
+  const signals = {};
+  for (const [k, s] of Object.entries(data.signals || {})) {
+    if (sym(k) && s && typeof s === "object") {
+      signals[k] = { side: s.side === 1 ? 1 : s.side === -1 ? -1 : 0,
+                     strength: num(s.strength), candle_ts: num(s.candle_ts) };
+    }
+  }
+  const clean = {
+    version: typeof data.version === "string" ? data.version.slice(0, 60) : null,
+    initial_twd: data.initial_twd,
+    initial_usdt: num(data.initial_usdt),
+    initial_fx: num(data.initial_fx),
+    started_at: num(data.started_at),
+    updated_at: data.updated_at,
+    status: data.status.slice(0, 200),
+    cash_usdt: num(data.cash_usdt),
+    equity_usdt: num(data.equity_usdt),
+    equity_twd: num(data.equity_twd),
+    fx_twd_per_usdt: num(data.fx_twd_per_usdt),
+    daily_entries: num(data.daily_entries),
+    max_sampled_drawdown_usdt: num(data.max_sampled_drawdown_usdt),
+    missing_valuations: num(data.missing_valuations),
+    position: data.position ? {
+      symbol: sym(data.position.symbol),
+      side: data.position.side === 1 ? 1 : -1,
+      entry: num(data.position.entry),
+      contracts: num(data.position.contracts),
+      qty: num(data.position.qty),
+      opened_at: num(data.position.opened_at),
+      funding_at: num(data.position.funding_at),
+      funding_rate: num(data.position.funding_rate),
+      funding_unpriced: !!data.position.funding_unpriced,
+    } : null,
+    trades: data.trades.slice(-80).map((t) => ({
+      kind: t.kind === "open" ? "open" : "close",
+      symbol: sym(t.symbol), side: t.side === 1 ? 1 : -1,
+      contracts: num(t.contracts), time: num(t.time), price: num(t.price),
+      fee: num(t.fee), net: num(t.net),
+      reason: typeof t.reason === "string" ? t.reason.slice(0, 60) : null,
+    })),
+    quotes, signals,
+    errors: (data.errors && typeof data.errors === "object")
+      ? Object.fromEntries(Object.entries(data.errors).slice(0, 12)
+          .map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 120)]))
+      : {},
+    model: typeof data.model === "string" ? data.model.slice(0, 300) : null,
+  };
+  await env.SIM.put("crypto:latest", JSON.stringify(clean));
+  return json({ ok: true, updated_at: clean.updated_at });
+}
+
+async function handleCryptoState(env) {
+  const raw = await env.SIM.get("crypto:latest");
+  return json({ snapshot: raw ? JSON.parse(raw) : null,
+                server_time: new Date().toISOString() });
+}
+
+const CRYPTO_PAGE = `<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>USDT 永續合約模擬 · Muse 操作中</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0e11;--card:#161a1e;--card2:#1e2329;--line:#2b3139;--text:#eaecef;--muted:#848e9c;--yellow:#f0b90b;--long:#0ecb81;--short:#f6465d}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1280px;margin:0 auto;padding:14px}
+nav{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+nav h1{font-size:19px;margin:0}
+.pill{background:#332a10;color:var(--yellow);padding:4px 11px;border-radius:999px;font-size:12px;font-weight:700}
+a.tab{color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px;font-weight:700}
+a.tab.on{color:#111;background:var(--yellow);border-color:var(--yellow)}
+.stamp{font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.7}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}
+.label{font-size:12px;color:var(--muted)}
+.val{font-size:23px;font-weight:800;margin-top:6px}
+.sub{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.7}
+.grid{display:grid;grid-template-columns:1.4fr 1fr;gap:10px}
+h2{font-size:14px;margin:0 0 10px;color:var(--yellow)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--muted);font-weight:600;font-size:11px}
+.scroll{overflow-x:auto}
+.long{color:var(--long);font-weight:700}.short{color:var(--short);font-weight:700}.flat{color:var(--muted)}
+.empty{padding:22px 8px;color:var(--muted);text-align:center;font-size:13px;line-height:1.8}
+.warn{background:#241c0d;border:1px solid #4a3a14;border-radius:12px;padding:12px;font-size:12px;line-height:1.8;color:#e8d9b0;margin-top:10px}
+form{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+form label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:5px}
+form input{background:var(--card2);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:9px;font-size:15px;width:150px}
+form button{background:var(--yellow);color:#111;border:0;border-radius:8px;padding:10px 18px;font-size:14px;font-weight:800;cursor:pointer}
+@media(max-width:760px){.cards{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}.val{font-size:19px}}
+</style></head><body><main>
+<nav><a class="tab" href="/">台股頁</a><a class="tab on" href="/crypto">合約頁</a>
+<h1>USDT 永續合約模擬</h1><span class="pill">僅模擬 · 不下真單</span></nav>
+<div class="stamp" id="stamp">等待引擎資料…</div>
+<div class="cards">
+  <section class="card"><div class="label">初始本金（獨立帳本）</div><div class="val" id="capital">NT$1,000</div><div class="sub" id="capitalSub"></div></section>
+  <section class="card"><div class="label">估計平倉後權益</div><div class="val" id="equity">—</div><div class="sub" id="equitySub"></div></section>
+  <section class="card"><div class="label">淨損益（含費用）</div><div class="val" id="pnl">—</div><div class="sub" id="pnlSub"></div></section>
+  <section class="card"><div class="label">引擎狀態</div><div class="val" id="state" style="font-size:16px;line-height:1.5">尚未連接</div><div class="sub" id="stateSub"></div></section>
+</div>
+<div class="grid">
+  <section class="card"><h2>監控合約 · 即時報價與訊號</h2>
+    <div class="scroll"><table><thead><tr><th>合約</th><th>最新價 USDT</th><th>買一</th><th>賣一</th><th>趨勢訊號</th><th>強度</th></tr></thead>
+    <tbody id="quotes"></tbody></table></div>
+    <div class="sub">訊號：5 分 K EMA8/20 趨勢與 15 分鐘漲跌雙雙超過 ±0.2% 才進場；1 倍曝險上限、單筆名目上限現金 50%。報價為 OKX 公開行情取樣，非交易所撮合。</div>
+  </section>
+  <section class="card"><h2>持倉 / 多空</h2><div id="position" class="empty">尚未取得引擎資料</div>
+    <div class="sub">停損 -1.2% · 停利 +2.4% · 最長持有 2 小時 · 資金費率結算前 45 分鐘出場 · 單日虧損 -6% 停機 · 每日最多進場 3 次。停損不保證成交（非強平模型）。</div>
+  </section>
+</div>
+<section class="card" style="margin-top:10px"><h2>模擬成交紀錄</h2>
+  <div class="scroll"><table><thead><tr><th>時間</th><th>合約</th><th>方向</th><th>動作</th><th>張數</th><th>模擬價 USDT</th><th>費用 USDT</th><th>淨損益 USDT</th><th>原因</th></tr></thead>
+  <tbody id="rows"></tbody></table></div>
+  <div class="sub" id="rowsNote">沒有紀錄時為空，不代表無風險或已實現零損益。手續費每邊 0.05% 為示意費率，非任何帳戶實際費率。</div>
+</section>
+<section class="card" style="margin-top:10px"><h2>下一輪虛擬本金（設定草稿）</h2>
+  <form id="capitalForm">
+    <label>台股 NT$<input type="number" id="stockCap" value="1000" min="1" max="10000000" step="1" required></label>
+    <label>加密合約 NT$<input type="number" id="cryptoCap" value="1000" min="1" max="10000000" step="1" required></label>
+    <button type="submit">準備設定</button>
+  </form>
+  <div class="sub" id="capitalDraft">公開頁只能準備草稿，不會重設運行中帳戶、不會套用新本金。套用須劉泉本人授權，授權控制台尚未開通。</div>
+</section>
+<div class="warn" id="model">僅供研究模擬，不構成投資建議。沒有交易所帳戶、沒有真實委託。行情延遲、滑價、費率、資金費率與取樣時點都可能使結果偏離真實交易；資金費率跨期未定價時暫停估值，不造假損益。</div>
+<script>
+var $=function(id){return document.getElementById(id)};
+function fmt(x,d){return Number.isFinite(x)?x.toLocaleString("zh-TW",{minimumFractionDigits:d,maximumFractionDigits:d}):"未取得"}
+function px(x){if(!Number.isFinite(x))return "未取得";return x>=100?fmt(x,1):x>=1?fmt(x,3):fmt(x,5)}
+function when(ts){return Number.isFinite(ts)?new Date(ts).toLocaleString("zh-TW",{hour12:false}):"未取得"}
+var SYMS=["BTC-USDT-SWAP","ETH-USDT-SWAP","SOL-USDT-SWAP","XRP-USDT-SWAP","DOGE-USDT-SWAP"];
+function render(s){
+  if(!s){$("state").textContent="尚未連接";$("stamp").textContent="引擎尚未推送快照";return}
+  var age=Date.now()-s.updated_at;
+  $("stamp").textContent=(age>35*60000?"資料未更新（最後快照）· ":"取樣時間 · ")+when(s.updated_at)
+    +" · 實驗開始 "+when(s.started_at)+" · 連續七天 · USDT/TWD "+(Number.isFinite(s.fx_twd_per_usdt)?fmt(s.fx_twd_per_usdt,3):"未取得");
+  $("capital").textContent="NT$"+fmt(s.initial_twd,0);
+  $("capitalSub").textContent="≈ "+fmt(s.initial_usdt,2)+" USDT（起始匯率 "+(Number.isFinite(s.initial_fx)?fmt(s.initial_fx,3):"未取得")+"）";
+  $("equity").textContent=Number.isFinite(s.equity_twd)?"NT$"+fmt(s.equity_twd,2):"未取得";
+  $("equitySub").textContent=Number.isFinite(s.equity_usdt)?fmt(s.equity_usdt,4)+" USDT":"資金費率跨期未定價或報價未取得，暫停估值";
+  var pnl=Number.isFinite(s.equity_twd)?s.equity_twd-s.initial_twd:null;
+  $("pnl").textContent=pnl===null?"未取得":(pnl>=0?"+":"")+"NT$"+fmt(pnl,2);
+  $("pnl").className="val "+(pnl===null?"flat":pnl>=0?"long":"short");
+  $("pnlSub").textContent="最大取樣回撤 "+(Number.isFinite(s.max_sampled_drawdown_usdt)?fmt(s.max_sampled_drawdown_usdt,4)+" USDT":"未取得")
+    +" · 今日進場 "+(Number.isFinite(s.daily_entries)?s.daily_entries:"—")+" / 3";
+  $("state").textContent=s.status||"未取得";
+  var errs=Object.keys(s.errors||{});
+  $("stateSub").textContent=errs.length?("資料異常："+errs.join("、")):"行情資料完整";
+  var qb=$("quotes");qb.replaceChildren();
+  SYMS.forEach(function(sym){
+    var q=(s.quotes||{})[sym],g=(s.signals||{})[sym];
+    var tr=document.createElement("tr");
+    var side=g?(g.side===1?"做多訊號":g.side===-1?"做空訊號":"無訊號"):"未取得";
+    var cells=[sym.replace("-USDT-SWAP",""),q?px(q.last):"未取得",q?px(q.bid):"未取得",q?px(q.ask):"未取得",side,
+               g&&Number.isFinite(g.strength)?(g.strength*100).toFixed(2)+"%":"未取得"];
+    cells.forEach(function(v,i){var td=document.createElement("td");td.textContent=v;
+      if(i===4&&g)td.className=g.side===1?"long":g.side===-1?"short":"flat";tr.append(td)});
+    qb.append(tr);
+  });
+  var p=s.position,box=$("position");
+  if(p){
+    box.className="";
+    box.innerHTML="";
+    var lines=[p.symbol+" · "+(p.side===1?"多單":"空單")+" · "+fmt(p.contracts,2)+" 張",
+      "開倉價 "+px(p.entry)+" USDT · 開倉時間 "+when(p.opened_at),
+      "資金費率結算 "+when(p.funding_at)+"（費率 "+(Number.isFinite(p.funding_rate)?(p.funding_rate*100).toFixed(4)+"%":"未取得")+"）",
+      p.funding_unpriced?"資金費率跨期未定價：暫停估值":""];
+    lines.filter(Boolean).forEach(function(t){var d=document.createElement("div");
+      d.textContent=t;d.className=p.side===1?"long":"short";d.style.lineHeight="1.9";box.append(d)});
+  }else{
+    box.className="empty";box.textContent="目前無持倉";
+  }
+  var rb=$("rows");rb.replaceChildren();
+  (s.trades||[]).slice(-80).reverse().forEach(function(t){
+    var tr=document.createElement("tr");
+    [when(t.time),t.symbol||"未取得",t.side===1?"多":"空",t.kind==="open"?"開倉":"平倉",
+     fmt(t.contracts,2),px(t.price),fmt(t.fee,5),
+     Number.isFinite(t.net)?fmt(t.net,4):"—",t.reason||"—"].forEach(function(v,i){
+      var td=document.createElement("td");td.textContent=v;
+      if(i===2)td.className=t.side===1?"long":"short";
+      if(i===7&&Number.isFinite(t.net))td.className=t.net>=0?"long":"short";
+      tr.append(td)});
+    rb.append(tr);
+  });
+  if(s.model)$("model").textContent="成交模型："+s.model+"。僅供研究模擬，不構成投資建議。";
+}
+function refresh(){fetch("/api/crypto-state",{cache:"no-store"}).then(function(r){return r.json()})
+  .then(function(d){render(d.snapshot)})
+  .catch(function(e){$("stamp").textContent="讀取失敗，保留最後紀錄，30 秒後重試"})}
+$("capitalForm").addEventListener("submit",function(e){e.preventDefault();
+  $("capitalDraft").textContent="草稿已準備：下一輪台股 NT$"+$("stockCap").value
+    +" / 加密合約 NT$"+$("cryptoCap").value+"。尚未套用、未重設任何帳戶；套用須劉泉本人授權。";});
+refresh();setInterval(refresh,30000);
+</script></main></body></html>`;
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/crypto" && request.method === "GET") {
+      return new Response(CRYPTO_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+    if (url.pathname === "/api/crypto-state" && request.method === "GET") return handleCryptoState(env);
+    if (url.pathname === "/api/crypto-push" && request.method === "POST") return handleCryptoPush(request, env);
     if (url.pathname === "/api/push" && request.method === "POST") return handlePush(request, env);
     if (url.pathname === "/api/state") return handleState(env);
     if (url.pathname === "/health") return json({ ok: true, service: "taiwan-daytrade-sim" });
