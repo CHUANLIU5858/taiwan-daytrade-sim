@@ -707,6 +707,16 @@ def _read_ticks(n=40):
                      "position": _num(parts[5]), "realized_pnl": _num(parts[6]), "note": parts[7]})
     return rows
 
+def _daily_candles(symbol):
+    """讀既有日K快取（不發網路請求）供公開頁畫日K；無快取回空清單。"""
+    try:
+        with open(os.path.join(SIM_DIR, f"daily-{symbol}.json"), encoding="utf-8") as f:
+            rows = json.load(f).get("rows") or []
+        return [{k: r.get(k) for k in ("date", "open", "high", "low", "close", "vol_shares")}
+                for r in rows[-60:]]
+    except Exception:
+        return []
+
 def push_snapshot(st):
     try:
         with open(PUSH_CFG_PATH, encoding="utf-8") as f:
@@ -731,7 +741,8 @@ def push_snapshot(st):
                         "open", "high", "low", "prev_close", "cum_vol_lots", "change", "change_pct",
                         "bid1", "ask1", "bids", "asks", "bid_vols", "ask_vols", "vol_ratio",
                         "factors", "conds_long", "conds_short", "quote_time", "rank")},
-                        "series": (st.get("symbols_state", {}).get(r["symbol"], {}) or {}).get("series", [])[-300:]}
+                        "series": (st.get("symbols_state", {}).get(r["symbol"], {}) or {}).get("series", [])[-300:],
+                        "daily": _daily_candles(r["symbol"])}
                        for r in board],
         "capital": CFG["capital"], "decisions": st.get("last_decisions"),
         "groupA": ga, "groupB": gb, "settled": st.get("settled", False),

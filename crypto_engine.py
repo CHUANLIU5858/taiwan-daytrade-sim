@@ -130,7 +130,8 @@ def trend_signal(candles, now_ms):
         raise ValueError("5 分 K 過期")
     closes = [p for _, p in closed]
     slow = ema_series(closes, 20)
-    strength = (ema_series(closes, 8) - slow) / slow
+    fast = ema_series(closes, 8)
+    strength = (fast - slow) / slow
     change_15m = closes[-1] / closes[-4] - 1
     if strength > 0.002 and change_15m > 0.002:
         side = 1
@@ -138,7 +139,9 @@ def trend_signal(candles, now_ms):
         side = -1
     else:
         side = 0
-    return side, abs(strength), starts[-1]
+    details = {"ema8": fast, "ema20": slow, "ema_gap_pct": strength * 100,
+               "change_15m_pct": change_15m * 100, "last_close": closes[-1]}
+    return side, abs(strength), starts[-1], details
 
 
 def equity_usdt(state, quote):
@@ -248,7 +251,8 @@ def step(state, now_ms, quotes, metas, signals, funding):
         return state
 
     ranked = sorted(signals.items(), key=lambda kv: -kv[1][1])
-    for symbol, (side, _strength, candle_ts) in ranked:
+    for symbol, _sig in ranked:
+        side, candle_ts = _sig[0], _sig[2]
         quote = quotes.get(symbol)
         meta = metas.get(symbol)
         fund = funding.get(symbol)
@@ -294,7 +298,7 @@ def step(state, now_ms, quotes, metas, signals, funding):
 
 def fetch_market(now_ms):
     errors = {}
-    quotes, metas, signals, funding = {}, {}, {}, {}
+    quotes, metas, signals, funding, candles_map = {}, {}, {}, {}, {}
     try:
         for row in okx_get("/api/v5/market/tickers?instType=SWAP"):
             if row.get("instId") in SYMBOLS:
@@ -324,9 +328,18 @@ def fetch_market(now_ms):
             candles = okx_get("/api/v5/market/candles?instId=" + symbol
                               + "&bar=5m&limit=40")
             signals[symbol] = trend_signal(candles, now_ms)
+            rows = []
+            for row in candles:
+                try:
+                    rows.append([int(row[0]), float(row[1]), float(row[2]),
+                                 float(row[3]), float(row[4]), float(row[5])])
+                except Exception:
+                    pass
+            rows.sort()
+            candles_map[symbol] = rows[-40:]
         except Exception as exc:
             errors[symbol] = str(exc)
-    return quotes, metas, signals, funding, errors
+    return quotes, metas, signals, funding, errors, candles_map
 
 
 def fetch_fx(now_ms):
@@ -366,7 +379,7 @@ def run_once(state_path, capital_twd=None):
         return {"status": "匯率未取得，帳戶未初始化", "errors": errors}
 
     now_ms = int(time.time() * 1000)
-    quotes, metas, signals, funding, market_errors = fetch_market(now_ms)
+    quotes, metas, signals, funding, market_errors, candles_map = fetch_market(now_ms)
     errors.update(market_errors)
     now_ms = int(time.time() * 1000)
     quotes = {k: q for k, q in quotes.items() if is_fresh(q["ts"], now_ms)}
@@ -392,8 +405,10 @@ def run_once(state_path, capital_twd=None):
         "equity_usdt": equity,
         "equity_twd": equity * fx if equity is not None and fx else None,
         "quotes": quotes,
-        "signals": {k: {"side": v[0], "strength": v[1], "candle_ts": v[2]}
+        "signals": {k: {"side": v[0], "strength": v[1], "candle_ts": v[2],
+                        **(v[3] if len(v) > 3 else {})}
                     for k, v in signals.items()},
+        "candles": candles_map,
         "errors": errors,
         "model": "1 倍曝險上限；手續費每邊 0.05% 示意費率；公開買/賣價假成交，"
                  "不連交易所、不下真單；非強平模型，停損不保證成交；"
