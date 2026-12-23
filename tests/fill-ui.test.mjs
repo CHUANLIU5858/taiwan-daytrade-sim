@@ -77,3 +77,28 @@ stock.buttons()[3].onclick();assert.match(stock.$("stockFillNote").textContent,/
 assert.deepEqual(stock.fetches,[["/api/state","GET"]]);
 assert.notEqual(typeof match._g,"string","render does not mutate raw history");
 console.log("PASS: mock Worker HTML routes, browser script parsing and render, stock/crypto markers, history lifecycle, record reason and chart selection, no write requests.");
+const assertCommand=(ctx,name)=>ctx.$("cmdMap").children.find(n=>n.children[0].textContent===name);
+for(const pathname of ["/","/crypto"]){
+  const page=await open(pathname);
+  assert.match(page.$("cmdState").textContent,/尚未取得/);
+  assert.equal(assertCommand(page,"實單執行").children[1].textContent,"未接入");
+}
+c.sandbox.render(cSnap);
+assert.match(c.$("cmdState").textContent,/最後快照/);
+assert.equal(assertCommand(c,"成交回報").children[1].textContent,"7 筆成交紀錄");
+assert.match(assertCommand(c,"持倉追蹤").children[1].textContent,/ETH · 多單/);
+c.sandbox.commandCenter("crypto",{updated_at:Date.now()-11*60000,trades:[],position:null});
+assert.match(c.$("cmdState").textContent,/資料未更新/);
+assert.equal(assertCommand(c,"成交回報").children[1].textContent,"0 筆成交紀錄");
+c.sandbox.commandCenter("crypto",{updated_at:Date.now(),trades:[],position:null},null,true);
+assert.match(c.$("cmdState").textContent,/讀取失敗 · 保留上次快照/);
+const k=await open("/");
+const ts=new Date().toISOString();
+k.sandbox.commandCenter("stock",{received_at:ts,settled:true,scan_board:[{symbol:"0050",price:60}],
+  decisions:{A:"已回報 & <測試>",B:"觀察"},groupA:{orders:[{symbol:"0050",time:ts,fill_price:60,reason:"<僅作文字>"}, {symbol:"0050",time:"2026-01-02 09:00:00",fill_price:59,reason:"較早"}]},groupB:{orders:[]}},
+  {symbol:"0050",gate_ok:false});
+assert.match(k.$("cmdState").textContent,/已結算 · 近期快照/);
+assert.equal(assertCommand(k,"成交回報").children[1].textContent,"A 2 筆 · B 0 筆");
+assert.match(assertCommand(k,"成交回報").children[2].textContent,/<僅作文字>/);
+assert.match(assertCommand(k,"決策快照").children[1].textContent,/已回報 & <測試>/);
+assert.match(assertCommand(k,"風險檢查").children[1].textContent,/成本閘門未通過/);
