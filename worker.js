@@ -57,16 +57,30 @@ const COMMAND_STYLE = `
 .command{max-width:1420px;margin:12px auto;padding:16px;border:1px solid #304366;border-radius:16px;background:radial-gradient(ellipse at 48% 45%,#172c49,#101a29 45%,#10151f 82%);color:#e3edff}
 .command-wrap{margin:0 10px}.command header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px}.command h2{font-size:17px;margin:0;color:#f0f5ff}.command p{margin:0}
 .cmd-state,.cmd-note{color:#a9bad2;font-size:12px}.cmd-state{overflow-wrap:anywhere}
-.cmd-map{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0;position:relative}
-.cmd-node{min-width:0;border:1px solid #344761;border-left:3px solid var(--accent,#80aafd);border-radius:10px;background:#131e30;padding:9px 10px;overflow-wrap:anywhere}
-.cmd-node strong,.cmd-node summary{display:block;font-size:12px;color:inherit;margin-bottom:4px}.cmd-node span{font-size:13px}
-.cmd-node.core{grid-column:2;grid-row:2;border:1px solid #7398f7;text-align:center;background:#1c3254;box-shadow:0 0 24px #5d85e43a}
-@media(max-width:640px){.command{padding:12px}.cmd-map{grid-template-columns:repeat(2,minmax(0,1fr))}.cmd-node.core{grid-column:1/-1;grid-row:1}}
+.cmd-map{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(3,minmax(72px,auto));gap:4px 12px;align-items:center;justify-items:center;max-width:1040px;margin:12px auto;position:relative;isolation:isolate}
+.cmd-map:before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:center/100% 100% no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 300' preserveAspectRatio='none'%3E%3Cellipse cx='450' cy='150' rx='300' ry='120' fill='none' stroke='%23354862' stroke-width='1.3' stroke-dasharray='4 7'/%3E%3Cellipse cx='450' cy='150' rx='216' ry='83' fill='none' stroke='%23253651' stroke-width='1.3'/%3E%3Cpath d='M450 150L240 46M450 150L660 46M450 150L150 150M450 150L750 150M450 150L240 254M450 150L660 254' stroke='%23465e85' stroke-width='1.3' fill='none'/%3E%3C/svg%3E")}
+.cmd-node{position:relative;min-width:0;width:100%;max-width:236px;border:1px solid #344761;border-left:3px solid #80aafd;border-radius:28px;background:#111d30;padding:7px 12px 8px;text-align:center;overflow-wrap:anywhere}
+.cmd-node strong,.cmd-node summary{display:block;font-size:12px;color:inherit;margin:0 0 2px;font-weight:700}.cmd-node span{font-size:13px;color:#edf3ff}
+.cmd-node:not(.core) strong:before,.cmd-node summary:before{content:"";width:6px;height:6px;border-radius:50%;display:inline-block;background:currentColor;margin-right:6px;vertical-align:2px}
+.cmd-node summary{cursor:pointer}.cmd-node summary span{display:block;margin-top:3px;font-weight:400}.cmd-node summary:after{content:" ＋"}.cmd-node[open] summary:after{content:" −"}.cmd-node summary:focus-visible{outline:2px solid #a7c2ff;outline-offset:3px;border-radius:5px}.cmd-node p.cmd-note{margin:5px 0 0;max-height:5.5em;overflow:auto}
+.cmd-node.core{grid-area:2/2;align-self:center;display:flex;flex-direction:column;justify-content:center;aspect-ratio:1;width:132px;padding:11px;border:1px solid #92aafa!important;border-radius:50%;background:radial-gradient(circle,#243e65,#18243e);box-shadow:0 0 0 7px #496db542,0 0 0 15px #567bc722,0 0 38px #5d85e439;z-index:1}
+.cmd-node.core strong{font-size:15px;letter-spacing:.02em}.cmd-node.core span{font-size:11px;line-height:1.25;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:2}
+.cmd-node:nth-child(1){grid-area:1/1;transform:translateX(14%)}
+.cmd-node:nth-child(2){grid-area:1/3;transform:translateX(-14%)}
+.cmd-node:nth-child(3){grid-area:2/1}
+.cmd-node:nth-child(5){grid-area:2/3}
+.cmd-node:nth-child(6){grid-area:3/1;transform:translateX(14%)}
+.cmd-node:nth-child(7){grid-area:3/3;transform:translateX(-14%)}
+.cmd-decision{max-width:1040px;margin:2px auto 8px;color:#c8d8f6;border-top:1px solid #263650;padding-top:6px;overflow-wrap:anywhere}
+.cmd-decision summary{cursor:pointer;font-size:12px}.cmd-decision p{padding:4px 0;color:#edf3ff}
+@media(max-width:640px){.command{padding:12px}.cmd-map{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto;gap:8px;margin:11px 0}.cmd-map:before{display:none}.cmd-node:nth-child(n){grid-area:auto;transform:none;padding:7px 6px;max-width:none}.cmd-node.core{grid-column:1/-1;grid-row:1;aspect-ratio:auto;width:100%;border-radius:26px}.cmd-node.core strong{font-size:13px}}
+
 `;
 const COMMAND_PANEL = `
 <div class="command-wrap"><section class="command" aria-label="AI 交易指揮中心">
 <header><h2>AI 交易指揮中心</h2><p class="cmd-state" id="cmdState">尚未取得快照</p></header>
 <div class="cmd-map" id="cmdMap"></div>
+<details class="cmd-decision"><summary>決策快照詳情</summary><p id="cmdDecision"></p></details>
 <p class="cmd-note">依引擎快照顯示各功能，並非正在工作的 AI 代理。僅供紙上模擬，不連真實交易帳戶。</p>
 </section></div>`;
 const COMMAND_SCRIPT = `
@@ -121,13 +135,14 @@ function commandCenter(mode,s,picked,readFailed){
   }
   var data=[["報價掃描",scan,"#80b9ff"],["風險檢查",risk,"#e8bf74"],["模擬帳本",account,"#7be0cb"],
     ["決策快照",decision,"#bfadff","core"],["成交回報",fills,"#75d8f2",null,fillDetail],["持倉追蹤",pos,"#f3a7ae"],["實單執行","未接入","#aabacf"]];
+  $("cmdDecision").textContent=decision;
   var signature=JSON.stringify(data);
   if(host.commandSignature===signature)return;
   host.commandSignature=signature;var openFill=host.querySelector("details")?.open;host.replaceChildren();
   data.forEach(function(row){
     var node=document.createElement(row[4]?"details":"div"),label=document.createElement(row[4]?"summary":"strong"),value=document.createElement("span");
     node.className="cmd-node"+(row[3]?" "+row[3]:"");node.style.color=row[2];node.style.borderLeftColor=row[2];
-    label.textContent=row[0];value.textContent=row[1];node.append(label);node.append(value);
+    label.textContent=row[0];value.textContent=row[1];node.append(label);if(row[4])label.append(value);else node.append(value);
     if(row[4]){node.open=!!openFill;var detail=document.createElement("p");detail.className="cmd-note";detail.textContent="最近成交："+row[4];node.append(detail);}
     host.append(node);
   });
