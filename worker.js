@@ -52,6 +52,88 @@ async function handleState(env) {
   });
 }
 
+// UI-only view of reported snapshot fields. Existing engines own all decisions and writes.
+const COMMAND_STYLE = `
+.command{max-width:1420px;margin:12px auto;padding:16px;border:1px solid #304366;border-radius:16px;background:radial-gradient(ellipse at 48% 45%,#172c49,#101a29 45%,#10151f 82%);color:#e3edff}
+.command-wrap{margin:0 10px}.command header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px}.command h2{font-size:17px;margin:0;color:#f0f5ff}.command p{margin:0}
+.cmd-state,.cmd-note{color:#a9bad2;font-size:12px}.cmd-state{overflow-wrap:anywhere}
+.cmd-map{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0;position:relative}
+.cmd-node{min-width:0;border:1px solid #344761;border-left:3px solid var(--accent,#80aafd);border-radius:10px;background:#131e30;padding:9px 10px;overflow-wrap:anywhere}
+.cmd-node strong,.cmd-node summary{display:block;font-size:12px;color:inherit;margin-bottom:4px}.cmd-node span{font-size:13px}
+.cmd-node.core{grid-column:2;grid-row:2;border:1px solid #7398f7;text-align:center;background:#1c3254;box-shadow:0 0 24px #5d85e43a}
+@media(max-width:640px){.command{padding:12px}.cmd-map{grid-template-columns:repeat(2,minmax(0,1fr))}.cmd-node.core{grid-column:1/-1;grid-row:1}}
+`;
+const COMMAND_PANEL = `
+<div class="command-wrap"><section class="command" aria-label="AI 交易指揮中心">
+<header><h2>AI 交易指揮中心</h2><p class="cmd-state" id="cmdState">尚未取得快照</p></header>
+<div class="cmd-map" id="cmdMap"></div>
+<p class="cmd-note">依引擎快照顯示各功能，並非正在工作的 AI 代理。僅供紙上模擬，不連真實交易帳戶。</p>
+</section></div>`;
+const COMMAND_SCRIPT = `
+function commandCenter(mode,s,picked,readFailed){
+  var stock=mode==="stock",host=$("cmdMap"),status=$("cmdState");
+  var age=stock?(s?Date.now()-Date.parse(s.received_at):NaN):(s&&Number.isFinite(s.updated_at)?Date.now()-s.updated_at:NaN);
+  var fresh=Number.isFinite(age)&&age>=0&&age<=(stock?300000:10*60000);
+  var unavailable="未取得", has=function(x){return typeof x==="string"&&x.trim().length>0},
+      num=function(x){return Number.isFinite(x)}, arr=function(x){return Array.isArray(x)?x:[]};
+  status.textContent=readFailed?"讀取失敗 · "+(s?"保留上次快照":"未取得快照"):!s?"尚未取得快照":
+    (!Number.isFinite(age)||age<0?"快照時間未取得":(stock&&s.settled?"已結算 · ":"")+
+      (fresh?"近期快照":"最後快照 · 資料未更新")+" · "+Math.floor(age/60000)+" 分鐘前");
+  var rows=s?(stock?s.scan_board:s.quotes):null;
+  var quotes=stock?arr(rows).filter(function(r){return r&&has(r.symbol)&&num(r.price)}).length:
+    Object.values(rows||{}).filter(function(q){return q&&num(q.last)}).length;
+  var scan=quotes?"已收到 "+quotes+" 檔報價":unavailable;
+  var risk=unavailable, decision=unavailable, fills=unavailable, pos=unavailable, account=unavailable,fillDetail="無可驗證的成交原因。";
+  if(s&&stock){
+    var ga=s.groupA,gb=s.groupB,d=s.decisions||{};
+    if(picked&&typeof picked.gate_ok==="boolean")risk=(picked.symbol||"選定標的")+" · 成本閘門"+(picked.gate_ok?"通過":"未通過");
+    if(has(d.A)||has(d.B)||has(ga&&ga.last_decision)||has(gb&&gb.last_decision))
+      decision="A："+(d.A||ga&&ga.last_decision||unavailable)+"／B："+(d.B||gb&&gb.last_decision||unavailable);
+    function groupRows(g){return g&&(Array.isArray(g.orders)?g.orders:Array.isArray(g.trades)?g.trades:null)}
+    var a=groupRows(ga),b=groupRows(gb);
+    if(a||b){
+      var good=function(t){return t&&num(t.fill_price)&&has(t.time)};
+      var listA=arr(a).filter(good),listB=arr(b).filter(good);
+      fills="A "+(a?listA.length+" 筆":unavailable)+" · B "+(b?listB.length+" 筆":unavailable);
+      var latestStock=listA.concat(listB).filter(function(t){return stockStamp(t.time)}).sort(function(x,y){
+        return stockStamp(y.time).full.localeCompare(stockStamp(x.time).full);
+      })[0];
+      if(latestStock)fillDetail=(latestStock.symbol||unavailable)+" · "+(has(latestStock.reason)?latestStock.reason:"未記錄成交原因");
+    }
+    var holding=[ga,gb].filter(function(g){return g&&g.position_symbol&&g.position_shares>0});
+    if(holding.length)pos=holding.map(function(g){return g.position_symbol+" · "+g.position_shares+" 股"}).join("／");
+    else if(ga&&gb&&ga.position_shares===0&&gb.position_shares===0)pos="兩組皆無持倉";
+    if(num(s.capital))account="NT$"+fmt(s.capital,0)+"／組";
+  }else if(s){
+    if(s.errors&&Object.keys(s.errors).length)risk=Object.keys(s.errors).length+" 項資料異常";
+    else if(num(s.daily_entries))risk="今日已有 "+s.daily_entries+" 筆進場紀錄";
+    if(has(s.status))decision=s.status;
+    if(Array.isArray(s.trades)){
+      var validTrades=s.trades.filter(function(t){return t&&num(t.price)&&num(t.time)&&(t.kind==="open"||t.kind==="close")});
+      fills=validTrades.length+" 筆成交紀錄";
+      var latestCrypto=validTrades.sort(function(a,b){return b.time-a.time})[0];
+      if(latestCrypto)fillDetail=(latestCrypto.symbol||unavailable)+" · "+(has(latestCrypto.reason)?latestCrypto.reason:"未記錄成交原因");
+    }
+    if(s.position&&has(s.position.symbol)&&(s.position.side===1||s.position.side===-1))
+      pos=s.position.symbol.replace("-USDT-SWAP","")+" · "+(s.position.side===1?"多單":"空單");
+    else if(s.position===null)pos="無持倉";
+    if(num(s.initial_twd))account="NT$"+fmt(s.initial_twd,0);
+  }
+  var data=[["報價掃描",scan,"#80b9ff"],["風險檢查",risk,"#e8bf74"],["模擬帳本",account,"#7be0cb"],
+    ["決策快照",decision,"#bfadff","core"],["成交回報",fills,"#75d8f2",null,fillDetail],["持倉追蹤",pos,"#f3a7ae"],["實單執行","未接入","#aabacf"]];
+  var signature=JSON.stringify(data);
+  if(host.commandSignature===signature)return;
+  host.commandSignature=signature;var openFill=host.querySelector("details")?.open;host.replaceChildren();
+  data.forEach(function(row){
+    var node=document.createElement(row[4]?"details":"div"),label=document.createElement(row[4]?"summary":"strong"),value=document.createElement("span");
+    node.className="cmd-node"+(row[3]?" "+row[3]:"");node.style.color=row[2];node.style.borderLeftColor=row[2];
+    label.textContent=row[0];value.textContent=row[1];node.append(label);node.append(value);
+    if(row[4]){node.open=!!openFill;var detail=document.createElement("p");detail.className="cmd-note";detail.textContent="最近成交："+row[4];node.append(detail);}
+    host.append(node);
+  });
+}
+`;
+
 const PAGE = `<!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -133,9 +215,11 @@ summary{cursor:pointer;color:var(--ink);font-size:13px;font-weight:700}
 .bottom{max-width:1440px;margin:0 auto;padding:0 10px 30px;display:flex;flex-direction:column;gap:10px}
 @media(max-width:1000px){.layout{grid-template-columns:1fr 1fr}.col-c{grid-column:1/-1;order:-1}}
 @media(max-width:640px){.layout{grid-template-columns:1fr}.funds{grid-template-columns:1fr}.qprice{font-size:22px}}
+${COMMAND_STYLE}
 </style></head><body>
 <div class="topbar"><nav class="tabs"><a class="on" href="/" aria-current="page">📈 台股頁</a><a href="/crypto">🪙 合約頁</a></nav><h1>台股當沖模擬</h1><span class="accttag">台股帳戶 · NT$1,000 帳本</span><span id="badge" class="badge off">載入中</span><span class="small" id="updated"></span><span class="small">真行情假下單 · 不連券商 · 12/21–12/24（12/25 休市）· 本頁數字只屬於台股帳戶，合約帳戶在合約頁</span></div>
 <div class="quote" id="quotestrip"></div>
+${COMMAND_PANEL}
 <div class="layout">
   <div class="col">
     <div class="panel"><h2>自選股報價（點選切換主標的）</h2><div class="scroll"><table><thead><tr><th>代號</th><th>名稱</th><th>成交</th><th>漲跌幅</th><th>買進</th><th>賣出</th><th>總量(張)</th><th>評分</th><th>淨邊際</th></tr></thead><tbody id="watch"></tbody></table></div><div class="small">依淨邊際排名：預期波動空間減損益兩平漲幅；未達兩平 1.5 倍不進場（成本閘門）。</div></div>
@@ -179,6 +263,7 @@ summary{cursor:pointer;color:var(--ink);font-size:13px;font-weight:700}
   <div class="small" id="foot">資料來源：證交所 MIS 即時行情與 STOCK_DAY 日K。頁面每 5 秒局部更新（不整頁重載）；數字全部來自模擬引擎快照，引擎每分鐘推送一次。</div>
 </div>
 <script>
+${COMMAND_SCRIPT}
 var SEL=null, prevP={}, ordSide="buy", ordType="limit", ordTouched=false, lastOrdersKey="", KMODE="day";
 function $(id){return document.getElementById(id)}
 function fmt(n,d){if(n===null||n===undefined||isNaN(n))return "—";return Number(n).toFixed(d===undefined?2:d)}
@@ -340,7 +425,7 @@ function posHtml(title,g){
 }
 function render(d){
   var s=d.snapshot,badge=$("badge");
-  if(!s){badge.className="badge off";badge.textContent="尚無引擎資料";$("updated").textContent="引擎尚未推送快照";return}
+  if(!s){commandCenter("stock",null);badge.className="badge off";badge.textContent="尚無引擎資料";$("updated").textContent="引擎尚未推送快照";return}
   var age=(Date.now()-new Date(s.received_at).getTime())/1000;
   if(s.settled){badge.className="badge stale";badge.textContent="今日已結算"}
   else if(age<=300){badge.className="badge live";badge.textContent="● Muse 操作中"}
@@ -349,6 +434,7 @@ function render(d){
   var board=s.scan_board||[];
   if(!SEL||!board.some(function(r){return r.symbol===SEL})){SEL=(s.groupA&&s.groupA.position_symbol)||(board[0]&&board[0].symbol)||s.symbol}
   var r=rowOf(s,SEL);
+  commandCenter("stock",s,r);
   // 報價列
   var chg=r.change,cp=r.change_pct;
   $("quotestrip").innerHTML="<span class='qsym'>"+esc(r.symbol)+" "+esc(r.name||"")+"</span>"+
@@ -500,7 +586,8 @@ $("ordPrice").oninput=function(){ordTouched=true;load0()};$("ordShares").oninput
 $("btnOrder").onclick=function(){var t=$("toast");t.style.display="block";t.textContent="這是模擬展示按鈕，不會送單、不連券商。實際模擬下單由 Muse 引擎依策略每分鐘執行，結果即時出現在下方「Muse 下單紀錄」與資金水位。";};
 var lastData=null;
 function load0(){if(lastData)render(lastData)}
-function load(){fetch("/api/state").then(function(r){return r.json()}).then(function(d){lastData=d;render(d)}).catch(function(e){$("badge").textContent="讀取失敗，5 秒後重試"})}
+commandCenter("stock",null);
+function load(){fetch("/api/state").then(function(r){return r.json()}).then(function(d){lastData=d;render(d)}).catch(function(e){commandCenter("stock",lastData&&lastData.snapshot,lastData&&lastData.snapshot?rowOf(lastData.snapshot,SEL):null,true);$("badge").textContent="讀取失敗，5 秒後重試"})}
 load();setInterval(load,5000);
 </script></body></html>`;
 
@@ -653,7 +740,9 @@ form label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;
 form input{background:var(--card2);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:9px;font-size:15px;width:150px}
 form button{background:var(--yellow);color:#111;border:0;border-radius:8px;padding:10px 18px;font-size:14px;font-weight:800;cursor:pointer}
 @media(max-width:760px){.cards{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}.val{font-size:19px}}
+${COMMAND_STYLE}
 </style></head><body><main>
+${COMMAND_PANEL}
 <nav><div class="tabs"><a href="/">📈 台股頁</a><a class="on" href="/crypto" aria-current="page">🪙 合約頁</a></div>
 <h1>加密合約模擬</h1><span class="pill">合約帳戶 · NT$1,000 帳本</span><span class="sub">USDT 永續 · 僅模擬不下真單 · 本頁數字只屬於合約帳戶，台股帳戶在台股頁</span></nav>
 <div class="stamp" id="stamp">等待引擎資料…</div>
@@ -695,6 +784,7 @@ form button{background:var(--yellow);color:#111;border:0;border-radius:8px;paddi
 </section>
 <div class="warn" id="model">僅供研究模擬，不構成投資建議。沒有交易所帳戶、沒有真實委託。行情延遲、滑價、費率、資金費率與取樣時點都可能使結果偏離真實交易；資金費率跨期未定價時暫停估值，不造假損益。</div>
 <script>
+${COMMAND_SCRIPT}
 var $=function(id){return document.getElementById(id)};
 function fmt(x,d){return Number.isFinite(x)?x.toLocaleString("zh-TW",{minimumFractionDigits:d,maximumFractionDigits:d}):"未取得"}
 function px(x){if(!Number.isFinite(x))return "未取得";return x>=100?fmt(x,1):x>=1?fmt(x,3):fmt(x,5)}
@@ -781,6 +871,7 @@ function drawCryptoK(s){
   var lt=when(candles[candles.length-1].ts).slice(11,16);ctx.fillText(lt,W-68-ctx.measureText(lt).width,H-2);
 }
 function render(s){
+  commandCenter("crypto",s);
   if(!s){$("state").textContent="尚未連接";$("stamp").textContent="引擎尚未推送快照";return}
   var age=Date.now()-s.updated_at;
   $("stamp").textContent=(age>35*60000?"資料未更新（最後快照）· ":"取樣時間 · ")+when(s.updated_at)
@@ -866,9 +957,10 @@ function render(s){
   });
   if(s.model)$("model").textContent="成交模型："+s.model+"。僅供研究模擬，不構成投資建議。";
 }
+commandCenter("crypto",null);
 function refresh(){fetch("/api/crypto-state",{cache:"no-store"}).then(function(r){return r.json()})
   .then(function(d){render(d.snapshot)})
-  .catch(function(e){$("stamp").textContent="讀取失敗，保留最後紀錄，30 秒後重試"})}
+  .catch(function(e){commandCenter("crypto",lastSnap,null,true);$("stamp").textContent="讀取失敗，保留最後紀錄，30 秒後重試"})}
 $("capitalForm").addEventListener("submit",function(e){e.preventDefault();
   $("capitalDraft").textContent="草稿已準備：下一輪台股 NT$"+$("stockCap").value
     +" / 加密合約 NT$"+$("cryptoCap").value+"。尚未套用、未重設任何帳戶；套用須劉泉本人授權。";});
