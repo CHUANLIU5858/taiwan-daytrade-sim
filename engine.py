@@ -41,6 +41,11 @@ CFG = {
     "change_log": "V1.1-1000（2026-12-21）：本金改NT$1,000、標的00406A、停利+5.0%/停損-1.5%、每日停機-60/+100。V1.2-1000-dual（2026-12-21 10:10）：加入B組對照（評分≥70進場）；一週彙總改2026-12-24（12-25休市）。V1.3-1000-multi（2026-12-21 10:22）：劉泉指示「當沖不是只有一個股票、想盡辦法賺錢」——升級多標的掃描（7檔ETF）、淨邊際排名選股、做空雙向（現股當沖模擬，資格假設明示）、成本感知進場閘門（預期波動≥兩平漲幅1.5倍）、價格停損與損益停機雙軌；A組=四條件多空雙向、B組=評分門檻多空雙向；今日B組已停機-62.48維持不重置，A組自切換時間起依新邏輯掃描。",
 }
 ETF_PREFIX = ("00",)
+# 公開頁推送節流（2026-12-23）：Cloudflare KV 免費額度每日寫入約 1,000 次，
+# 台股每 20 秒推 + 合約每 5 分鐘推會在晚間耗盡、公開頁凍結。
+# run3 前兩輪延後推送（檢查照跑、Space 快照照存），有進出場事件立即推，
+# 第三輪必推，公開頁約每分鐘更新一次。
+_DEFER_PUSH = False
 
 def now_tw():
     return datetime.now(TZ)
@@ -812,9 +817,14 @@ def run():
     scanned = [r for r in board if r.get("status") == "已掃描"]
     if not scanned:
         log_tick(st, board[0] if board else {}, "全標的未取得或資料不足，不評分不進場")
-        save_state(st); push_snapshot(st); print("all quotes unavailable"); return
+        save_state(st)
+        if not _DEFER_PUSH:
+            push_snapshot(st)
+        print("all quotes unavailable"); return
+    trades_before = sum(len(st["groups"][k].get("trades", [])) for k in ("A", "B"))
     note_a = run_group(st, "A", board, quotes, t, hm)
     note_b = run_group(st, "B", board, quotes, t, hm)
+    trades_after = sum(len(st["groups"][k].get("trades", [])) for k in ("A", "B"))
     st["last_decisions"] = {"A": note_a, "B": note_b, "at": t.isoformat()}
     primary = board[0]
     scan_note = "；".join(f"{r['symbol']}評分{r['score']}淨邊際{r['net_edge_pct']}%" for r in board[:3])
@@ -822,7 +832,8 @@ def run():
     full_note = ("；".join(notes) + "；" if notes else "") + "掃描榜前三：" + scan_note
     log_tick(st, primary, full_note)
     save_state(st)
-    push_snapshot(st)
+    if not _DEFER_PUSH or trades_after != trades_before:
+        push_snapshot(st)
     print(json.dumps({"time": t.isoformat(), "version": CFG["version"],
                       "scan_board": [{k: r.get(k) for k in ("rank", "symbol", "price", "score", "rsi", "obi",
                                       "long_signal", "short_signal", "expected_move_pct", "breakeven_pct",
@@ -987,8 +998,10 @@ def _space_payload(st):
 def run3():
     """每分鐘排程內做 3 輪檢查（約每 20 秒一輪）：每輪掃描/交易/推送公開頁，
     並把 Space 快照依序存入 space_payloads.json 供排程逐輪推送。"""
+    global _DEFER_PUSH
     payloads = []
     for i in range(3):
+        _DEFER_PUSH = i < 2
         before = (load_state() or {}).get("last_run")
         run()
         st = load_state()
