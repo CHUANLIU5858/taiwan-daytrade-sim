@@ -244,10 +244,18 @@ def step(state, now_ms, quotes, metas, signals, funding):
         return state
 
     day_open = state.get("day_open_equity")
-    if day_open is None or state["cash_usdt"] <= 0 \
-            or state["cash_usdt"] <= day_open * (1 - DAILY_LOSS_PCT) \
-            or state["daily_entries"] >= MAX_DAILY_ENTRIES:
-        state["status"] = "單日風控停機或當日開盤權益未取得"
+    if state["daily_entries"] >= MAX_DAILY_ENTRIES:
+        state["status"] = "今天進場額度用完（%d/%d），空手等明天" % (
+            state["daily_entries"], MAX_DAILY_ENTRIES)
+        return state
+    if day_open is None:
+        state["status"] = "當日開盤權益未取得，暫不進場"
+        return state
+    if state["cash_usdt"] <= 0:
+        state["status"] = "現金歸零，停機"
+        return state
+    if state["cash_usdt"] <= day_open * (1 - DAILY_LOSS_PCT):
+        state["status"] = "單日虧損達 -6% 風控停機，今天不再進場"
         return state
 
     ranked = sorted(signals.items(), key=lambda kv: -kv[1][1])
