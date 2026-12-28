@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""加密合約紙上模擬引擎（Dog 定案 dog/crypto-paper-v0.1 規則，Muse 整合實作）。
+"""加密合約紙上模擬引擎 V2（2026-12-28 劉泉下令重來）。
 
-獨立 NT$1,000 紙上帳戶，與台股帳本完全隔離。只用公開 GET 行情
-（OKX USDT 永續 + MAX USDT/TWD 匯率），永不連交易所帳戶、永不下真單。
+獨立 3,000 USDT 紙上帳戶（帳本以 USDT 計價，頁面顯示約當台幣），
+與台股帳本完全隔離。只用公開 GET 行情（OKX USDT 永續 + MAX USDT/TWD
+匯率），永不連交易所帳戶、永不下真單。
+測試期間 2026-12-28 09:00 至 2027-01-28 09:00（台北時間）一個月，
+舊 NT$1,000 七天實驗成績作廢不計。期間結束自動停止進場並平倉結算。
 規則：5 分 K EMA8/20 趨勢 + 15 分鐘漲跌，雙雙超過 ±0.2% 才進場；
-1 倍曝險上限、單筆名目上限為現金 50%；手續費每邊 0.05%（示意費率，
-非任何帳戶實際費率）；停損 -1.2%、停利 +2.4%、最長持有 2 小時；
-資金費率結算前 45 分鐘強制出場，跨期未定價則暫停估值、不造假損益；
-單日虧損達當日開盤權益 -6% 停機、每日最多進場 3 次；連續七天實驗。
-本金預設 NT$1,000；自訂本金只適用新帳戶，既有帳戶不可重置
-（套用新本金須劉泉本人授權，見公開頁草稿表單）。
+1 倍曝險上限、單筆名目上限為權益 50%；手續費每邊 0.05% 計入；
+停損 -1.2%、停利 +2.4%、最長持有 2 小時；
+資金費率跨結算時依結算前最後公告費率實際計收/計付（多單費率為正付費、
+空單收費，反之亦然），不再迴避出場假裝 0 成本；費率或標記價抓不到時
+標示未定價並暫停估值、不造假損益；
+單日虧損達當日開盤權益 -6% 停機、每日最多進場 3 次。
 成交假設：以公開最佳買/賣價假成交、深度不足不成交，非交易所撮合/強平模型。
 """
 import argparse
@@ -26,17 +29,18 @@ from pathlib import Path
 
 SYMBOLS = [c + "-USDT-SWAP" for c in ("BTC", "ETH", "SOL", "XRP", "DOGE")]
 FEE_RATE = 0.0005          # 每邊示意 taker 費率
-START_TWD = 1000.0
+START_USDT = 3000.0
+# 測試期間（台北時間 UTC+8）：2026-12-28 09:00 至 2027-01-28 09:00
+PERIOD_START_MS = 1798419600000  # 2026-12-28T09:00+08:00
+PERIOD_END_MS = 1801098000000    # 2027-01-28T09:00+08:00
 QUOTE_MAX_AGE_MS = 120_000
 MARGIN_FRACTION = 0.5      # 單筆名目金額上限 = 現金 50%（1 倍曝險內）
 STOP_PCT = 0.012
 TAKE_PCT = 0.024
 MAX_HOLD_MS = 2 * 3600_000
-FUNDING_EXIT_MS = 45 * 60_000    # 資金費率結算前此時間內出場
-FUNDING_ENTRY_MS = 90 * 60_000   # 距結算不足此時間不進場
+FUNDING_CYCLE_MS = 8 * 3600_000  # OKX 永續資金費率每 8 小時結算
 DAILY_LOSS_PCT = 0.06
 MAX_DAILY_ENTRIES = 3
-EXPERIMENT_DAYS = 7
 SPREAD_MAX = 0.001
 OKX_BASE = "https://www.okx.com"
 MAX_FX_URL = "https://max-api.maicoin.com/api/v2/tickers/usdttwd"
@@ -155,17 +159,19 @@ def equity_usdt(state, quote):
     return state["cash_usdt"] + gross - pos["qty"] * exit_px * FEE_RATE
 
 
-def new_account(fx, now_ms, capital_twd=START_TWD):
-    if not isinstance(capital_twd, (int, float)) or not math.isfinite(capital_twd) \
-            or not 1 <= capital_twd <= 10_000_000:
+def new_account(fx, now_ms, capital_usdt=START_USDT):
+    if not isinstance(capital_usdt, (int, float)) or not math.isfinite(capital_usdt) \
+            or not 1 <= capital_usdt <= 10_000_000:
         raise ValueError("虛擬本金不合法")
     return {
-        "version": "crypto-paper-v0.1-integrated",
-        "initial_twd": float(capital_twd),
+        "version": "crypto-paper-v2-3000usdt-month",
+        "initial_usdt": float(capital_usdt),
         "initial_fx": fx,
-        "initial_usdt": capital_twd / fx,
-        "started_at": now_ms,
-        "cash_usdt": capital_twd / fx,
+        "initial_twd": float(capital_usdt) * fx if fx else None,
+        "started_at": PERIOD_START_MS,
+        "period_start_ms": PERIOD_START_MS,
+        "period_end_ms": PERIOD_END_MS,
+        "cash_usdt": float(capital_usdt),
         "position": None,
         "trades": [],
         "used_quotes": {},
@@ -174,6 +180,8 @@ def new_account(fx, now_ms, capital_twd=START_TWD):
         "day_open_equity": None,
         "daily_entries": 0,
         "status": "初始化",
+        "total_fees_usdt": 0.0,
+        "funding_total_usdt": 0.0,
     }
 
 
@@ -184,14 +192,37 @@ def taipei_day(now_ms):
 def step(state, now_ms, quotes, metas, signals, funding):
     """一輪決策。quotes/metas/signals/funding 只含本輪成功取得的資料。"""
     pos = state.get("position")
-    experiment_end = state["started_at"] + EXPERIMENT_DAYS * 86400_000
-
-    if pos and now_ms >= pos["funding_at"]:
-        pos["funding_unpriced"] = True
-        state["status"] = "資金費率跨期未定價：暫停估值，不造假損益"
+    experiment_end = state.get("period_end_ms", PERIOD_END_MS)
+    if now_ms < state.get("period_start_ms", PERIOD_START_MS):
+        state["status"] = "等待測試開始（2026-12-28 09:00 台北時間）"
         return state
+    # 資金費率：結算前持續更新最後公告費率；跨結算時實際計收/計付
+    if pos:
+        fund = funding.get(pos["symbol"])
+        if fund and fund.get("time") == pos.get("funding_at"):
+            pos["funding_rate"] = fund.get("rate")
+        while now_ms >= pos["funding_at"]:
+            rate = pos.get("funding_rate")
+            quote = quotes.get(pos["symbol"])
+            if rate is None or not quote:
+                pos["funding_unpriced"] = True
+                state["status"] = "資金費率跨期未定價：費率或標記價未取得，暫停估值，不造假損益"
+                return state
+            mark = (quote["bid"] + quote["ask"]) / 2
+            payment = -pos["side"] * pos["qty"] * mark * rate
+            state["cash_usdt"] += payment
+            state["funding_total_usdt"] = state.get("funding_total_usdt", 0.0) + payment
+            state["trades"].append({
+                "kind": "funding", "symbol": pos["symbol"], "side": pos["side"],
+                "contracts": pos["contracts"], "price": mark,
+                "quote_ts": quote["ts"], "time": pos["funding_at"], "fee": 0.0,
+                "funding_rate": rate, "net": payment,
+                "reason": "資金費率結算（%s %.4f%%）" % ("付費" if payment < 0 else "收費", rate * 100)})
+            pos["funding_at"] += FUNDING_CYCLE_MS
+            pos["funding_rate"] = fund.get("rate") if fund and fund.get("time") == pos["funding_at"] else None
+            pos["funding_unpriced"] = False
     if now_ms >= experiment_end and not pos:
-        state["status"] = "七天實驗結束"
+        state["status"] = "一個月測試結束，已停止進場"
         return state
 
     mark = equity_usdt(state, quotes.get(pos["symbol"]) if pos else None)
@@ -217,9 +248,7 @@ def step(state, now_ms, quotes, metas, signals, funding):
         day_open = state.get("day_open_equity")
         reason = None
         if now_ms >= experiment_end:
-            reason = "實驗結束平倉"
-        elif now_ms >= pos["funding_at"] - FUNDING_EXIT_MS:
-            reason = "資金費率結算前出場"
+            reason = "測試期間結束平倉"
         elif now_ms - pos["opened_at"] >= MAX_HOLD_MS:
             reason = "持有達 2 小時上限"
         elif day_open is not None and est_cash <= day_open * (1 - DAILY_LOSS_PCT):
@@ -230,6 +259,7 @@ def step(state, now_ms, quotes, metas, signals, funding):
             reason = "停利 +2.4%"
         if reason and depth >= pos["contracts"]:
             state["cash_usdt"] = est_cash
+            state["total_fees_usdt"] = state.get("total_fees_usdt", 0.0) + exit_fee
             state["trades"].append({
                 "kind": "close", "symbol": pos["symbol"], "side": pos["side"],
                 "contracts": pos["contracts"], "price": exit_px,
@@ -266,8 +296,6 @@ def step(state, now_ms, quotes, metas, signals, funding):
         fund = funding.get(symbol)
         if not side or not quote or not meta or not fund:
             continue
-        if fund["time"] - now_ms < FUNDING_ENTRY_MS:
-            continue
         if not is_fresh(fund["ts"], now_ms) or not is_fresh(quote["ts"], now_ms):
             continue
         if quote["ts"] <= state["used_quotes"].get(symbol, 0):
@@ -284,6 +312,7 @@ def step(state, now_ms, quotes, metas, signals, funding):
         qty = contracts * meta["ct_val"]
         entry_fee = qty * entry_px * FEE_RATE
         state["cash_usdt"] -= entry_fee
+        state["total_fees_usdt"] = state.get("total_fees_usdt", 0.0) + entry_fee
         state["position"] = {
             "symbol": symbol, "side": side, "entry": entry_px, "qty": qty,
             "contracts": contracts, "opened_at": now_ms,
@@ -367,7 +396,26 @@ def fetch_fx(now_ms):
     raise last_error
 
 
-def run_once(state_path, capital_twd=None):
+def summarize(state, equity):
+    closes = [t for t in state.get("trades", []) if t.get("kind") == "close"]
+    wins = [t for t in closes if (t.get("net") or 0) > 0]
+    slips = [abs(t["slippage"]) for t in state.get("trades", []) if t.get("slippage") is not None]
+    return {
+        "initial_usdt": state["initial_usdt"],
+        "equity_usdt": equity,
+        "return_pct": (equity / state["initial_usdt"] - 1) * 100 if equity is not None else None,
+        "max_drawdown_usdt": state.get("max_sampled_drawdown_usdt"),
+        "max_drawdown_pct": (state.get("max_sampled_drawdown_usdt", 0.0) / state["initial_usdt"] * 100),
+        "closed_trades": len(closes),
+        "win_rate": len(wins) / len(closes) if closes else None,
+        "total_fees_usdt": state.get("total_fees_usdt", 0.0),
+        "funding_total_usdt": state.get("funding_total_usdt", 0.0),
+        "avg_slippage": sum(slips) / len(slips) if slips else None,
+        "period": "2026-12-28 09:00 至 2027-01-28 09:00（台北時間）",
+    }
+
+
+def run_once(state_path, capital_usdt=None):
     now_ms = int(time.time() * 1000)
     errors = {}
     try:
@@ -378,11 +426,11 @@ def run_once(state_path, capital_twd=None):
 
     if state_path.exists():
         state = json.loads(state_path.read_text())
-        if capital_twd is not None and float(capital_twd) != state["initial_twd"]:
-            raise ValueError("既有實驗帳戶不可重置本金；新本金須新帳戶且經劉泉授權")
+        if capital_usdt is not None and float(capital_usdt) != state["initial_usdt"]:
+            raise ValueError("既有測試帳戶不可重置本金；新本金須新帳戶且經劉泉授權")
     elif fx:
         state = new_account(fx, now_ms,
-                            START_TWD if capital_twd is None else capital_twd)
+                            START_USDT if capital_usdt is None else capital_usdt)
     else:
         return {"status": "匯率未取得，帳戶未初始化", "errors": errors}
 
@@ -418,9 +466,12 @@ def run_once(state_path, capital_twd=None):
                     for k, v in signals.items()},
         "candles": candles_map,
         "errors": errors,
-        "model": "1 倍曝險上限；手續費每邊 0.05% 示意費率；公開買/賣價假成交，"
-                 "不連交易所、不下真單；非強平模型，停損不保證成交；"
-                 "資金費率結算前出場，跨期未定價暫停估值",
+        "summary": summarize(state, equity),
+        "return_pct": summarize(state, equity)["return_pct"],
+        "model": "本金 3,000 USDT；2026-12-28 09:00 至 2027-01-28 09:00 一個月測試；"
+                 "1 倍曝險上限、單筆名目上限權益 50%；手續費每邊 0.05% 計入；"
+                 "資金費率跨結算依最後公告費率實際計收/計付，未定價暫停估值；"
+                 "公開買/賣價假成交，不連交易所、不下真單；非強平模型，停損不保證成交",
     })
     state_path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(state_path.parent))
@@ -448,50 +499,65 @@ def push_snapshot(state):
 def self_test():
     t = 1797907200000
     meta = {"ct_val": 1.0, "lot_sz": 0.01, "min_sz": 0.01}
-    quote = {"ts": t, "bid": 100.0, "ask": 100.01, "bid_sz": 100.0,
+    quote = {"ts": PERIOD_START_MS + 3600_000, "bid": 100.0, "ask": 100.01, "bid_sz": 100.0,
              "ask_sz": 100.0, "last": 100.0}
-    fund = {"time": t + 3 * 3600_000, "rate": 0.001, "ts": t}
+    fund = {"time": PERIOD_START_MS + 9000_000, "rate": 0.001, "ts": PERIOD_START_MS + 3600_000}
     for side in (1, -1):
-        s = new_account(32.0, t)
-        step(s, t, {"X": quote}, {"X": meta}, {"X": (side, 0.01, t - 300_000)},
+        s = new_account(32.0, PERIOD_START_MS + 3600_000)
+        step(s, PERIOD_START_MS + 3600_000, {"X": quote}, {"X": meta}, {"X": (side, 0.01, PERIOD_START_MS + 3300_000)},
              {"X": fund})
         assert s["position"], "應開倉"
         assert s["position"]["qty"] * s["position"]["entry"] <= s["initial_usdt"] * 0.5
         assert equity_usdt(s, None) is None
-        q2 = dict(quote, ts=t + 60_000,
+        q2 = dict(quote, ts=PERIOD_START_MS + 3660_000,
                   bid=103.0 if side == 1 else 96.99,
                   ask=103.01 if side == 1 else 97.0)
-        step(s, t + 60_000, {"X": q2}, {}, {}, {})
+        step(s, PERIOD_START_MS + 3660_000, {"X": q2}, {}, {}, {})
         assert s["position"] is None and s["cash_usdt"] > s["initial_usdt"]
         net = s["trades"][-1]["net"]
         assert abs(s["cash_usdt"] - s["initial_usdt"] - net) < 1e-9
-    s = new_account(32.0, t)
-    stale = dict(quote, ts=t - 500_000)
-    step(s, t, {"X": stale}, {"X": meta}, {"X": (1, 0.01, t - 300_000)}, {"X": fund})
+    s = new_account(32.0, PERIOD_START_MS + 3600_000)
+    stale = dict(quote, ts=PERIOD_START_MS + 3100_000)
+    step(s, PERIOD_START_MS + 3600_000, {"X": stale}, {"X": meta}, {"X": (1, 0.01, PERIOD_START_MS + 3300_000)}, {"X": fund})
     assert not s["trades"], "過期報價不得進場"
-    s = new_account(32.0, t)
-    step(s, t, {"X": quote}, {"X": dict(meta, min_sz=100.0)},
-         {"X": (1, 0.01, t - 300_000)}, {"X": fund})
+    s = new_account(32.0, PERIOD_START_MS + 3600_000)
+    step(s, PERIOD_START_MS + 3600_000, {"X": quote}, {"X": dict(meta, min_sz=100.0)},
+         {"X": (1, 0.01, PERIOD_START_MS + 3300_000)}, {"X": fund})
     assert not s["trades"], "低於最小下單量不得進場"
-    s = new_account(32.0, t)
-    step(s, t, {"X": quote}, {"X": meta}, {"X": (1, 0.01, t - 300_000)}, {"X": fund})
-    step(s, t + 4 * 3600_000, {}, {}, {}, {})
+    # 資金費率跨結算實際計收：多單費率 +0.1% 應付費
+    s = new_account(32.0, PERIOD_START_MS)
+    assert s["cash_usdt"] == 3000.0 and s["initial_usdt"] == 3000.0
+    step(s, PERIOD_START_MS + 3600_000, {"X": quote}, {"X": meta}, {"X": (1, 0.01, PERIOD_START_MS + 3300_000)}, {"X": fund})
+    assert s["position"]
+    cash_before = s["cash_usdt"]
+    q3 = dict(quote, ts=fund["time"] + 60_000)
+    step(s, fund["time"] + 60_000, {"X": q3}, {}, {}, {})
+    fund_trades = [x for x in s["trades"] if x["kind"] == "funding"]
+    assert fund_trades and fund_trades[0]["net"] < 0, "多單正費率應付資金費"
+    assert abs(s["cash_usdt"] - cash_before - fund_trades[0]["net"]) < 1e-9
+    assert s["funding_total_usdt"] == fund_trades[0]["net"]
+    # 費率未取得跨期 -> 未定價暫停估值
+    s["position"]["funding_rate"] = None
+    step(s, s["position"]["funding_at"] + 60_000, {}, {}, {}, {})
     assert s["position"]["funding_unpriced"] and equity_usdt(s, quote) is None
-    assert new_account(32.0, t, 2500)["cash_usdt"] == 2500 / 32
+    # 期間開始前不進場
+    s2 = new_account(32.0, PERIOD_START_MS - 3600_000)
+    step(s2, PERIOD_START_MS - 3600_000, {"X": quote}, {"X": meta}, {"X": (1, 0.01, PERIOD_START_MS)}, {"X": fund})
+    assert not s2["trades"]
     try:
-        new_account(32.0, t, -5)
+        new_account(32.0, PERIOD_START_MS, -5)
         raise AssertionError("負本金應被拒")
     except ValueError:
         pass
-    print("PASS: 自訂本金、多空開平倉、費用對帳、曝險上限、過期報價、"
-          "最小下單量、資金費率未定價")
+    print("PASS: 3000 USDT 本金、多空開平倉、費用對帳、曝險上限、過期報價、"
+          "最小下單量、資金費實際計收、未定價、期間守衛")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--state", type=Path, default=DEFAULT_STATE)
     parser.add_argument("--self-test", action="store_true")
-    parser.add_argument("--capital-twd", type=float,
+    parser.add_argument("--capital-usdt", type=float,
                         help="僅新帳戶；既有帳戶不可重置，套用須劉泉授權")
     parser.add_argument("--no-push", action="store_true")
     args = parser.parse_args()
@@ -501,9 +567,11 @@ def main():
     args.state.parent.mkdir(parents=True, exist_ok=True)
     with open(str(args.state) + ".lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        state = run_once(args.state, args.capital_twd)
+        state = run_once(args.state, args.capital_usdt)
     result = {"status": state.get("status"),
+              "equity_usdt": state.get("equity_usdt"),
               "equity_twd": state.get("equity_twd"),
+              "return_pct": state.get("return_pct"),
               "position": state.get("position"),
               "trades": len(state.get("trades", [])),
               "errors": state.get("errors")}

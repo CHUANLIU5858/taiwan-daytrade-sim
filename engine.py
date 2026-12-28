@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""台股當沖真行情假下單模擬引擎 V1.3（多標的掃描、雙向、成本感知）
+"""台股當沖真行情假下單模擬引擎 V2.0（NT$1,000,000 整張當沖、一個月測試）
+
+2026-12-28 劉泉下令重來：舊 NT$1,000 A/B 雙組成績作廢（零股不可當沖），
+新測試 2026-12-28 09:00 至 2027-01-28 09:00（台北時間），單一帳戶
+NT$1,000,000、整張 1000 股為單位禁止零股、手續費與證交稅全數計入，
+最後看報酬率。
 
 - 行情：證交所 MIS 即時行情（約5秒延遲，多標的一次查詢）；日K：證交所 STOCK_DAY（上櫃標的用櫃買中心）。
 - 純模擬假下單，不連任何券商下單介面。
@@ -16,29 +21,36 @@ SIM_DIR = os.path.join(os.path.dirname(BASE), "hidden_files", "sim")
 os.makedirs(SIM_DIR, exist_ok=True)
 
 CFG = {
-    "version": "V1.3-1000-multi",
-    "symbols": ["00406A", "00878", "00919", "0056", "00713", "00679B", "0050"],
-    "otc_symbols": ["00679B"],
-    "capital": 1000,
+    "version": "V2.0-1m-month",
+    "symbols": ["2317", "2454", "2308", "2382", "2881", "2882", "2891", "2603",
+                "2615", "2002", "1301", "2409", "3481", "2303", "2357", "3034",
+                "2379", "0050", "00878", "00919", "0056", "00713"],
+    "otc_symbols": [],
+    "capital": 1000000,
+    "period_start": "2026-12-28T09:00:00+08:00",
+    "period_end": "2027-01-28T09:00:00+08:00",
+    "lot_shares": 1000,
+    "max_lot_value": 400000,
+    "max_notional_ratio": 0.40,
     "fee_rate": 0.001425,
-    "fee_discount": 1.0,
+    "fee_discount": 0.6,
     "min_fee": 20,
     "tax_etf": 0.001,
-    "tax_stock": 0.003,
-    "order_count": 2,
+    "tax_stock": 0.0015,
+    "order_count": 1,
     "order_interval_ms": 100,
     "max_entries": 3,
     "max_positions": 1,
-    "stop_loss_price": -0.015,
-    "take_profit": 0.05,
-    "edge_gate_mult": 1.5,
+    "stop_loss_price": -0.006,
+    "take_profit": 0.012,
+    "edge_gate_mult": 1.2,
     "no_entry_after": "13:00",
     "force_close": "13:20",
-    "daily_loss_stop": -60,
-    "daily_profit_stop": 100,
+    "daily_loss_stop": -15000,
+    "daily_profit_stop": 20000,
     "weights": {"ema": 20, "vwap": 20, "rsi": 15, "macd": 15, "volratio": 15, "obi": 15},
-    "assumptions": "真行情（證交所MIS，約5秒延遲）假下單模擬；本金NT$1,000；多標的掃描（00406A、00878、00919、0056、00713、00679B、0050），依淨邊際（預期波動空間減損益兩平漲幅）排名選股、同時持倉上限1檔集中火力；預期波動空間未達損益兩平漲幅1.5倍不進場（成本感知閘門）；雙向交易：做多與做空（現股當沖先賣後買）皆模擬，真實操作需現股當沖資格（開戶滿3個月、近一年成交達10筆等），模擬假設資格具備；部位以預留成本後可負擔股數為準、分二筆進場記錄；手續費0.1425%×1.0、最低20元（二筆進場各收最低20元，一趟來回成本約61元、占本金6.1%，損益兩平需漲約+4.3%~6.4%視標的與股數而定），ETF證交稅0.1%、零股不減半（做空賣出同課稅）；停利+5.0%（以含費成本計）、價格停損-1.5%與每日損益停機-60/+100雙軌；VWAP自引擎啟動/版本切換時間起算，非全日；成交以當下最佳買/賣價模擬。雙組對照：A組超跌/超漲四條件（多空雙向）；B組評分門檻（≥70做多、≤30做空），兩組各自掃描選股、同成本同風控、獨立記帳。兩組皆為假下單模擬，不連券商。多標的提高找到大波動的機會，但本金1,000的成本門檻不變，模擬結果不代表能獲利。",
-    "change_log": "V1.1-1000（2026-12-21）：本金改NT$1,000、標的00406A、停利+5.0%/停損-1.5%、每日停機-60/+100。V1.2-1000-dual（2026-12-21 10:10）：加入B組對照（評分≥70進場）；一週彙總改2026-12-24（12-25休市）。V1.3-1000-multi（2026-12-21 10:22）：劉泉指示「當沖不是只有一個股票、想盡辦法賺錢」——升級多標的掃描（7檔ETF）、淨邊際排名選股、做空雙向（現股當沖模擬，資格假設明示）、成本感知進場閘門（預期波動≥兩平漲幅1.5倍）、價格停損與損益停機雙軌；A組=四條件多空雙向、B組=評分門檻多空雙向；今日B組已停機-62.48維持不重置，A組自切換時間起依新邏輯掃描。",
+    "assumptions": "真行情（證交所MIS，約5秒延遲）假下單模擬；測試期間2026-12-28 09:00至2027-01-28 09:00（台北時間）一個月，舊NT$1,000 A/B成績作廢不計；單一帳戶本金NT$1,000,000；整張1000股為單位、禁止零股（零股不可當沖）；掃描22檔流動性佳可當沖大型股與ETF，一張金額>NT$400,000者不進場，單筆名目上限約本金40%以整張數計算、同時最多1個部位、每日最多3次；手續費0.1425%×6折（元大電子單牌告假設，買賣各收、單筆最低NT$20）；證交稅個股當沖0.15%、ETF 0.1%賣出收；來回成本約0.27%~0.32%，損益兩平約0.32%，成本閘門預期波動須達兩平1.2倍（約0.38%，大型股盤中振幅可達、閘門可實際通過）；停損-0.6%（約兩平成本1.9倍）、停利+1.2%（約3.8倍，淨停利約+0.88%對淨停損約-0.92%）、每日停機虧NT$15,000（本金1.5%）/賺NT$20,000（2%）；13:00後不新進場、13:20強制平倉；做空為現股當沖先賣後買模擬，真實操作需現股當沖資格，模擬假設資格具備；VWAP自當日引擎啟動起算；成交以當下最佳買/賣價模擬，滑價=訊號價與成交價差（正值不利）如實記錄。假下單不連券商，模擬結果不代表能獲利。",
+    "change_log": "V2.0-1m-month（2026-12-28）：劉泉下令全部重來——舊NT$1,000 A/B雙組與合約NT$1,000七天成績作廢封存；台股改單一帳戶NT$1,000,000整張當沖（禁止零股）、掃描22檔、手續費6折與當沖稅率全計、成本閘門1.2倍、停損-0.6%/停利+1.2%/每日停機-15,000/+20,000；測試一個月至2027-01-28 09:00，最終結算報酬率/最大回撤/勝率/總費用。",
 }
 ETF_PREFIX = ("00",)
 # 公開頁推送節流（2026-12-23）：Cloudflare KV 免費額度每日寫入約 1,000 次，
@@ -58,7 +70,23 @@ def state_path():
 
 def new_group(rule):
     return {"rule": rule, "position": None, "entries_today": 0, "realized_pnl": 0.0,
+            "daily_realized_pnl": 0.0,
             "trades": [], "equity_curve": [], "halted": None}
+
+ACCOUNT_PATH = os.path.join(SIM_DIR, "account-tw-v2.json")
+
+def load_account():
+    if os.path.exists(ACCOUNT_PATH):
+        with open(ACCOUNT_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    return {"initial": CFG["capital"], "realized_total": 0.0, "trades": [],
+            "peak_equity": CFG["capital"], "max_drawdown": 0.0,
+            "period": "2026-12-28 09:00 至 2027-01-28 09:00（台北時間）",
+            "started_at": now_tw().isoformat()}
+
+def save_account(acc):
+    with open(ACCOUNT_PATH, "w", encoding="utf-8") as f:
+        json.dump(acc, f, ensure_ascii=False, indent=1)
 
 def new_sym_state():
     return {"vwap_pv": 0.0, "vwap_vol": 0.0, "last_cum_vol_lots": None, "vwap_since": None,
@@ -72,12 +100,26 @@ def load_state():
         with open(p, encoding="utf-8") as f:
             st = json.load(f)
     if st is None:
+        acc = load_account()
+        ga = new_group("台股單一帳戶：評分+VWAP/四條件雙向、整張當沖")
+        ga["realized_pnl"] = acc["realized_total"]
+        ga["trades"] = list(acc["trades"])
         st = {"date": today_str(), "version": CFG["version"], "started_at": now_tw().isoformat(),
               "symbols_state": {}, "scan_board": [], "groups": {
-                  "A": new_group("A組（主組）：超跌/超漲四條件多空雙向"),
-                  "B": new_group("B組（對照組）：評分≥70做多、≤30做空")},
+                  "A": ga,
+                  "B": new_group("B組已停用（V2.0 單一帳戶）")},
               "settled": False, "notes": [], "push_failures": 0}
-    migrate_state(st)
+    if st.get("version") != CFG["version"]:
+        # 版本切換日：舊 state 已封存，當日以新帳本重建（不沿用舊成績）
+        acc = load_account()
+        ga = new_group("台股單一帳戶：評分+VWAP/四條件雙向、整張當沖")
+        ga["realized_pnl"] = acc["realized_total"]; ga["trades"] = list(acc["trades"])
+        st = {"date": today_str(), "version": CFG["version"], "started_at": now_tw().isoformat(),
+              "symbols_state": {}, "scan_board": [], "groups": {
+                  "A": ga, "B": new_group("B組已停用（V2.0 單一帳戶）")},
+              "settled": False, "notes": ["V2.0 重來：舊成績作廢封存"], "push_failures": 0}
+    for g in st["groups"].values():
+        g.setdefault("daily_realized_pnl", 0.0)
     return st
 
 def migrate_state(st):
@@ -124,6 +166,18 @@ def migrate_state(st):
 
 def save_state(st):
     st["last_run"] = now_tw().isoformat()
+    try:
+        ga = st["groups"]["A"]
+        acc = load_account()
+        acc["realized_total"] = ga["realized_pnl"]
+        acc["trades"] = ga["trades"]
+        equity = CFG["capital"] + ga["realized_pnl"]
+        acc["peak_equity"] = max(acc.get("peak_equity", CFG["capital"]), equity)
+        acc["max_drawdown"] = min(acc.get("max_drawdown", 0.0), equity - acc["peak_equity"])
+        acc["updated_at"] = now_tw().isoformat()
+        save_account(acc)
+    except Exception:
+        pass
     mirror_legacy(st)
     with open(state_path(), "w", encoding="utf-8") as f:
         json.dump(st, f, ensure_ascii=False, indent=1)
@@ -318,18 +372,25 @@ def fee(amount):
 def tax_rate(symbol):
     return CFG["tax_etf"] if symbol.startswith(ETF_PREFIX) else CFG["tax_stock"]
 
-def affordable_shares(cash, fill):
-    budget = cash - CFG["min_fee"] * CFG["order_count"]
-    if budget <= 0 or fill <= 0:
+def affordable_lots(equity, fill):
+    """整張數：單筆名目上限約權益40%，且一張金額須<=NT$400,000。"""
+    if fill <= 0 or fill * CFG["lot_shares"] > CFG["max_lot_value"]:
         return 0
-    return int(budget // fill)
+    budget = min(equity * CFG["max_notional_ratio"], CFG["max_lot_value"])
+    lots = int(budget // (fill * CFG["lot_shares"]))
+    # 現金須同時負擔名目+手續費
+    while lots > 0 and lots * fill * CFG["lot_shares"] * (1 + CFG["fee_rate"] * CFG["fee_discount"]) > equity:
+        lots -= 1
+    return max(lots, 0)
+
+def affordable_shares(cash, fill):
+    return affordable_lots(cash, fill) * CFG["lot_shares"]
 
 def breakeven_pct(symbol, price, shares):
-    """一趟來回（二筆進場＋一筆出場）損益兩平所需漲跌幅。"""
-    if not price or shares < 1:
+    """一趟來回（一筆進場＋一筆出場，整張）損益兩平所需漲跌幅。"""
+    if not price or shares < CFG["lot_shares"]:
         return None
-    first = shares // 2
-    entry_fees = fee(price * first) + fee(price * (shares - first))
+    entry_fees = fee(price * shares)
     exit_fee = fee(price * shares)
     tax = round(price * shares * tax_rate(symbol))
     return (entry_fees + exit_fee + tax) / (price * shares)
@@ -397,18 +458,20 @@ def scan_symbol(st, symbol, q, t):
         "obi_le_m010_weaker": obi is not None and obi <= -0.10 and obi_weaker,
         "vwap_cross_down": bool(crossed_down),
     }
-    shares = affordable_shares(CFG["capital"], price)
+    equity = CFG["capital"] + st["groups"]["A"]["realized_pnl"]
+    lots = affordable_lots(equity, price)
+    shares = lots * CFG["lot_shares"]
     be = breakeven_pct(symbol, price, shares)
     exp_mv = expected_move_pct(ind, price, q, t)
     net_edge = (exp_mv - be) if (exp_mv is not None and be is not None) else None
-    gate_ok = bool(exp_mv is not None and be is not None and exp_mv >= be * CFG["edge_gate_mult"] and shares >= 10)
+    gate_ok = bool(exp_mv is not None and be is not None and exp_mv >= be * CFG["edge_gate_mult"] and lots >= 1)
     row.update({
         "price": price, "vwap": round(vwap, 4) if vwap else None, "score": score, "factors": factors,
         "rsi": round(ind["rsi"], 1) if ind["rsi"] is not None else None,
         "obi": round(obi, 4) if obi is not None else None,
         "conds_long": conds_long, "conds_short": conds_short,
         "long_signal": all(conds_long.values()), "short_signal": all(conds_short.values()),
-        "affordable_shares": shares,
+        "affordable_shares": shares, "lots": lots, "lot_value": round(price * CFG["lot_shares"], 0),
         "breakeven_pct": round(be * 100, 2) if be is not None else None,
         "expected_move_pct": round(exp_mv * 100, 2) if exp_mv is not None else None,
         "net_edge_pct": round(net_edge * 100, 2) if net_edge is not None else None,
@@ -451,46 +514,47 @@ def group_unrealized(g, prices):
 
 def enter_long(g, row, q, group_name, reason):
     fill = q["asks"][0] if q["asks"] else row["price"]
-    cash = CFG["capital"] + g["realized_pnl"]
-    sh = affordable_shares(cash, fill)
-    if sh < 10:
+    equity = CFG["capital"] + g["realized_pnl"]
+    lots = affordable_lots(equity, fill)
+    if lots < 1:
         return False
-    t0 = now_tw(); total = 0.0; first = sh // 2
-    for i, part in enumerate([first, sh - first]):
-        amt = fill * part; f = fee(amt); total += amt + f
-        g["trades"].append({"time": (t0 + timedelta(milliseconds=CFG["order_interval_ms"] * i)).isoformat(),
-                            "symbol": row["symbol"], "side": "buy", "direction": "long", "shares": part,
-                            "signal_price": row["price"], "fill_price": fill,
-                            "slippage": round(fill - row["price"], 4), "fee": f, "tax": 0,
-                            "score": row["score"], "factors": row["factors"],
-                            "net_edge_pct": row["net_edge_pct"], "expected_move_pct": row["expected_move_pct"],
-                            "breakeven_pct": row["breakeven_pct"], "group": group_name,
-                            "reason": reason, "order_seq": i + 1})
-    g["position"] = {"symbol": row["symbol"], "side": "long", "shares": sh,
-                     "avg_cost": total / sh, "entry_fill": fill, "entry_time": t0.isoformat()}
+    sh = lots * CFG["lot_shares"]
+    amt = fill * sh; f = fee(amt)
+    g["trades"].append({"time": now_tw().isoformat(),
+                        "symbol": row["symbol"], "side": "buy", "direction": "long",
+                        "shares": sh, "lots": lots,
+                        "signal_price": row["price"], "fill_price": fill,
+                        "slippage": round(fill - row["price"], 4), "fee": f, "tax": 0,
+                        "amount": round(amt, 2),
+                        "score": row["score"], "factors": row["factors"],
+                        "net_edge_pct": row["net_edge_pct"], "expected_move_pct": row["expected_move_pct"],
+                        "breakeven_pct": row["breakeven_pct"], "group": group_name,
+                        "reason": reason, "order_seq": 1})
+    g["position"] = {"symbol": row["symbol"], "side": "long", "shares": sh, "lots": lots,
+                     "avg_cost": (amt + f) / sh, "entry_fill": fill, "entry_time": now_tw().isoformat()}
     g["entries_today"] += 1
     return True
 
 def enter_short(g, row, q, group_name, reason):
     fill = q["bids"][0] if q["bids"] else row["price"]
-    cash = CFG["capital"] + g["realized_pnl"]
-    sh = affordable_shares(cash, fill)
-    if sh < 10:
+    equity = CFG["capital"] + g["realized_pnl"]
+    lots = affordable_lots(equity, fill)
+    if lots < 1:
         return False
-    t0 = now_tw(); net = 0.0; first = sh // 2
-    for i, part in enumerate([first, sh - first]):
-        amt = fill * part; f = fee(amt); tx = round(amt * tax_rate(row["symbol"]))
-        net += amt - f - tx
-        g["trades"].append({"time": (t0 + timedelta(milliseconds=CFG["order_interval_ms"] * i)).isoformat(),
-                            "symbol": row["symbol"], "side": "sell", "direction": "short", "shares": part,
-                            "signal_price": row["price"], "fill_price": fill,
-                            "slippage": round(row["price"] - fill, 4), "fee": f, "tax": tx,
-                            "score": row["score"], "factors": row["factors"],
-                            "net_edge_pct": row["net_edge_pct"], "expected_move_pct": row["expected_move_pct"],
-                            "breakeven_pct": row["breakeven_pct"], "group": group_name,
-                            "reason": reason + "（現股當沖放空模擬，假設資格具備）", "order_seq": i + 1})
-    g["position"] = {"symbol": row["symbol"], "side": "short", "shares": sh,
-                     "avg_cost": net / sh, "entry_fill": fill, "entry_time": t0.isoformat()}
+    sh = lots * CFG["lot_shares"]
+    amt = fill * sh; f = fee(amt); tx = round(amt * tax_rate(row["symbol"]))
+    g["trades"].append({"time": now_tw().isoformat(),
+                        "symbol": row["symbol"], "side": "sell", "direction": "short",
+                        "shares": sh, "lots": lots,
+                        "signal_price": row["price"], "fill_price": fill,
+                        "slippage": round(row["price"] - fill, 4), "fee": f, "tax": tx,
+                        "amount": round(amt, 2),
+                        "score": row["score"], "factors": row["factors"],
+                        "net_edge_pct": row["net_edge_pct"], "expected_move_pct": row["expected_move_pct"],
+                        "breakeven_pct": row["breakeven_pct"], "group": group_name,
+                        "reason": reason + "（現股當沖放空模擬，假設資格具備）", "order_seq": 1})
+    g["position"] = {"symbol": row["symbol"], "side": "short", "shares": sh, "lots": lots,
+                     "avg_cost": (amt - f - tx) / sh, "entry_fill": fill, "entry_time": now_tw().isoformat()}
     g["entries_today"] += 1
     return True
 
@@ -516,22 +580,26 @@ def exit_position(g, row, q, reason, group_name):
                             "fee": f, "tax": 0, "pnl": round(pnl, 2), "reason": reason,
                             "score": row["score"], "factors": row["factors"], "group": group_name})
     g["realized_pnl"] = round(g["realized_pnl"] + pnl, 2)
+    g["daily_realized_pnl"] = round(g.get("daily_realized_pnl", 0.0) + pnl, 2)
     g["position"] = None
     return pnl
 
 def pick_candidate(board, group_key):
-    """依淨邊際排名挑候選：訊號成立且通過成本閘門者，淨邊際最高。"""
+    """單一帳戶訊號：四條件成立，或評分>=65且價在VWAP上做多 / <=35且價在VWAP下做空。
+    依淨邊際排名，訊號成立且通過成本閘門者取最高。"""
+    if group_key != "A":
+        return None, None, []
     cands = []
     for r in board:
         if r.get("status") != "已掃描":
             continue
         side = None
-        if group_key == "A":
-            if r["long_signal"]: side = "long"
-            elif r["short_signal"]: side = "short"
-        else:
-            if r["score"] is not None and r["score"] >= 70: side = "long"
-            elif r["score"] is not None and r["score"] <= 30: side = "short"
+        above_vwap = r.get("vwap") is not None and r["price"] > r["vwap"]
+        below_vwap = r.get("vwap") is not None and r["price"] < r["vwap"]
+        if r["long_signal"] or (r["score"] is not None and r["score"] >= 65 and above_vwap):
+            side = "long"
+        elif r["short_signal"] or (r["score"] is not None and r["score"] <= 35 and below_vwap):
+            side = "short"
         if side:
             cands.append((r, side))
     cands.sort(key=lambda x: (x[0]["net_edge_pct"] if x[0]["net_edge_pct"] is not None else -999), reverse=True)
@@ -542,12 +610,15 @@ def pick_candidate(board, group_key):
 
 def run_group(st, key, board, quotes, t, hm):
     g = st["groups"][key]
-    gname = "A-conditions" if key == "A" else "B-score"
+    if key != "A":
+        g["last_decision"] = "B組已停用（V2.0 單一帳戶）"
+        return g["last_decision"]
+    gname = "main"
     prices = {r["symbol"]: r["price"] for r in board if r.get("price") is not None}
-    total = g["realized_pnl"] + group_unrealized(g, prices)
+    total = g.get("daily_realized_pnl", 0.0) + group_unrealized(g, prices)
     if g["halted"] is None:
-        if total <= CFG["daily_loss_stop"]: g["halted"] = f"每日最大虧損{abs(CFG['daily_loss_stop'])}停機"
-        elif total >= CFG["daily_profit_stop"]: g["halted"] = f"獲利目標{CFG['daily_profit_stop']}停機（今日停利條件成功）"
+        if total <= CFG["daily_loss_stop"]: g["halted"] = f"每日最大虧損NT${abs(CFG['daily_loss_stop']):,}停機"
+        elif total >= CFG["daily_profit_stop"]: g["halted"] = f"每日獲利目標NT${CFG['daily_profit_stop']:,}停機"
     note = ""
     if g["position"]:
         p = g["position"]
@@ -559,53 +630,53 @@ def run_group(st, key, board, quotes, t, hm):
                 price_ret = price / p["entry_fill"] - 1
                 cost_ret = price / p["avg_cost"] - 1
                 if hm >= CFG["force_close"]:
-                    exit_position(g, row, q, "13:20強制平倉", gname); note = f"{key}組強制平倉"
+                    exit_position(g, row, q, "13:20強制平倉", gname); note = "強制平倉"
                 elif g["halted"]:
-                    exit_position(g, row, q, g["halted"], gname); note = f"{key}組停機平倉"
+                    exit_position(g, row, q, g["halted"], gname); note = "停機平倉"
                 elif price_ret <= CFG["stop_loss_price"]:
-                    exit_position(g, row, q, f"價格停損{CFG['stop_loss_price']*100:.1f}%", gname); note = f"{key}組價格停損"
+                    exit_position(g, row, q, f"價格停損{CFG['stop_loss_price']*100:.1f}%", gname); note = "價格停損"
                 elif cost_ret >= CFG["take_profit"]:
-                    exit_position(g, row, q, f"停利+{CFG['take_profit']*100:.1f}%", gname); note = f"{key}組停利"
+                    exit_position(g, row, q, f"停利+{CFG['take_profit']*100:.1f}%", gname); note = "停利"
                 elif row["score"] is not None and row["score"] < 50:
-                    exit_position(g, row, q, "評分<50減碼出場", gname); note = f"{key}組減碼出場"
+                    exit_position(g, row, q, "評分<50減碼出場", gname); note = "減碼出場"
             else:
                 price_ret = p["entry_fill"] / price - 1
                 cost_ret = p["avg_cost"] / price - 1
                 if hm >= CFG["force_close"]:
-                    exit_position(g, row, q, "13:20強制回補", gname); note = f"{key}組強制回補"
+                    exit_position(g, row, q, "13:20強制回補", gname); note = "強制回補"
                 elif g["halted"]:
-                    exit_position(g, row, q, g["halted"], gname); note = f"{key}組停機回補"
+                    exit_position(g, row, q, g["halted"], gname); note = "停機回補"
                 elif price_ret <= CFG["stop_loss_price"]:
-                    exit_position(g, row, q, f"價格停損{CFG['stop_loss_price']*100:.1f}%（空單）", gname); note = f"{key}組空單停損"
+                    exit_position(g, row, q, f"價格停損{CFG['stop_loss_price']*100:.1f}%（空單）", gname); note = "空單停損"
                 elif cost_ret >= CFG["take_profit"]:
-                    exit_position(g, row, q, f"停利+{CFG['take_profit']*100:.1f}%（空單）", gname); note = f"{key}組空單停利"
+                    exit_position(g, row, q, f"停利+{CFG['take_profit']*100:.1f}%（空單）", gname); note = "空單停利"
                 elif row["score"] is not None and row["score"] > 50:
-                    exit_position(g, row, q, "評分>50回補出場", gname); note = f"{key}組空單回補"
+                    exit_position(g, row, q, "評分>50回補出場", gname); note = "空單回補"
     elif g["halted"] is None and hm < CFG["no_entry_after"] and g["entries_today"] < CFG["max_entries"]:
         row, side, cands = pick_candidate(board, key)
         if row is not None:
             q = quotes.get(row["symbol"])
             if q:
-                reason = ("超跌反彈四條件" if side == "long" else "超漲反轉四條件") if key == "A" else (
-                    "評分≥70" if side == "long" else "評分≤30")
+                reason = ("超跌反彈四條件" if row["long_signal"] else "評分≥65且站上VWAP") if side == "long" else (
+                    "超漲反轉四條件" if row["short_signal"] else "評分≤35且跌破VWAP")
                 ok = enter_long(g, row, q, gname, reason) if side == "long" else enter_short(g, row, q, gname, reason)
                 if ok:
-                    note = f"{key}組{reason}進場{row['symbol']}{'做多' if side=='long' else '做空'}（淨邊際{row['net_edge_pct']}%）"
+                    note = f"{reason}進場{row['symbol']}{'做多' if side=='long' else '做空'}（淨邊際{row['net_edge_pct']}%）"
         elif cands:
             top = cands[0][0]
-            note = f"{key}組有訊號但成本閘門未過（{top['symbol']}預期{top['expected_move_pct']}%<兩平{top['breakeven_pct']}%×1.5）"
+            note = f"有訊號但成本閘門未過（{top['symbol']}預期{top['expected_move_pct']}%<兩平{top['breakeven_pct']}%×{CFG['edge_gate_mult']}）"
     if not note:
         if g["halted"]:
-            note = f"{key}組已停機（{g['halted']}），等待結算"
+            note = f"已停機（{g['halted']}），等待結算"
         elif g["position"]:
             p = g["position"]
-            note = f"{key}組持有{p['symbol']}{'多' if p['side']=='long' else '空'}單{p['shares']}股，監控停損/停利"
+            note = f"持有{p['symbol']}{'多' if p['side']=='long' else '空'}單{p['shares']}股，監控停損/停利"
         elif hm >= CFG["no_entry_after"]:
-            note = f"{key}組13:00後不開新倉，等待結算"
+            note = "13:00後不開新倉，等待結算"
         elif g["entries_today"] >= CFG["max_entries"]:
-            note = f"{key}組今日進場次數已達上限，等待結算"
+            note = "今日進場次數已達上限，等待結算"
         else:
-            note = f"{key}組掃描中，尚無訊號通過成本閘門，等待機會"
+            note = "掃描中，尚無訊號通過成本閘門，等待機會"
     g["last_decision"] = note
     g["equity_curve"].append({"time": t.isoformat(), "pnl": round(g["realized_pnl"] + group_unrealized(g, prices), 2)})
     return note
@@ -630,7 +701,11 @@ def summarize_group(g):
     total_tax = sum(t.get("tax", 0) for t in trades)
     slippages = [t["slippage"] for t in trades if t.get("slippage") is not None]
     return {
-        "rule": g["rule"], "daily_pnl": g["realized_pnl"], "entries": g["entries_today"],
+        "rule": g["rule"], "daily_pnl": g.get("daily_realized_pnl", 0.0),
+        "cumulative_pnl": g["realized_pnl"],
+        "equity": round(CFG["capital"] + g["realized_pnl"], 2),
+        "return_pct": round(g["realized_pnl"] / CFG["capital"] * 100, 4),
+        "entries": g["entries_today"],
         "trade_count": len(trades), "exit_count": len(exits),
         "long_entries": sum(1 for t in trades if t.get("direction") == "long" and t["side"] == "buy"
                             and "pnl" not in t and t.get("order_seq", 1) == 1),
@@ -642,7 +717,7 @@ def summarize_group(g):
         "cost_total": total_fees + total_tax,
         "cost_ratio_of_capital": round((total_fees + total_tax) / CFG["capital"], 4),
         "avg_slippage": round(sum(slippages) / len(slippages), 4) if slippages else None,
-        "take_profit_success": g["realized_pnl"] >= CFG["daily_profit_stop"],
+        "take_profit_success": g.get("daily_realized_pnl", 0.0) >= CFG["daily_profit_stop"],
         "halted": g["halted"], "open_position": g["position"], "trades": trades,
     }
 
@@ -754,20 +829,26 @@ def push_snapshot(st):
         "push_failures": st.get("push_failures", 0),
     }
     settlements = {}
-    for d in ("20261221", "20261222", "20261223", "20261224"):
-        p = os.path.join(SIM_DIR, f"settlement-{d}.json")
-        if os.path.exists(p):
-            with open(p, encoding="utf-8") as f:
-                s = json.load(f)
-            settlements[d] = {k: s.get(k) for k in ("date", "daily_pnl", "entries", "trade_count",
-                              "win_rate", "max_drawdown", "cost_total", "halted", "take_profit_success")}
-            settlements[d]["shadow70"] = {k: s.get("shadow70", {}).get(k) for k in
-                                          ("daily_pnl", "entries", "trade_count", "win_rate", "cost_total", "halted")}
+    import glob as _glob
+    for p in sorted(_glob.glob(os.path.join(SIM_DIR, "settlement-*.json"))):
+        d = os.path.basename(p)[11:19]
+        if d < "20261228":
+            continue
+        with open(p, encoding="utf-8") as f:
+            sdoc = json.load(f)
+        settlements[d] = {k: sdoc.get(k) for k in ("date", "daily_pnl", "cumulative_pnl",
+                          "return_pct", "entries", "trade_count", "win_rate",
+                          "max_drawdown", "cost_total", "halted")}
     weekly = None
-    wp = os.path.join(SIM_DIR, "weekly-20261221-24.json")
-    if os.path.exists(wp):
-        with open(wp, encoding="utf-8") as f:
-            weekly = json.load(f)
+    acc = load_account()
+    snap["account_summary"] = {
+        "initial": CFG["capital"], "equity": ga["equity"],
+        "return_pct": round((ga["equity"] / CFG["capital"] - 1) * 100, 4),
+        "period": "2026-12-28 09:00 至 2027-01-28 09:00（台北時間）",
+        "max_drawdown": acc.get("max_drawdown"),
+        "total_fees": sum(t.get("fee", 0) for t in ga.get("trades", [])),
+        "total_tax": sum(t.get("tax", 0) for t in ga.get("trades", [])),
+    }
     payload = {"snapshot": snap, "log": _read_ticks(), "settlements": settlements, "weekly": weekly}
     try:
         import subprocess
@@ -794,9 +875,19 @@ def log_tick(st, primary, note):
         pos = a["position"]["shares"] if a["position"] else 0
         f.write(f"{now_tw().isoformat()},{(primary.get('quote_time') or '').split(' ')[-1] if primary else ''},{primary.get('price','') if primary else ''},{primary.get('vwap','') if primary else ''},{primary.get('score','') if primary else ''},{pos},{a['realized_pnl']},{note}\n")
 
+def period_bounds():
+    return (datetime.fromisoformat(CFG["period_start"]),
+            datetime.fromisoformat(CFG["period_end"]))
+
 def run():
     t = now_tw()
     hm = t.strftime("%H:%M")
+    start, end = period_bounds()
+    if t < start:
+        print("before period start, skip"); return
+    if t >= end:
+        final_summary()
+        print("period ended, final summary written"); return
     if t.weekday() >= 5 or not ("09:00" <= hm <= "13:30"):
         print("outside trading hours, skip"); return
     st = load_state()
@@ -852,7 +943,9 @@ def settle():
         "date": st["date"], "version": CFG["version"], "mode": "模擬結算（真行情假下單）",
         "assumptions": CFG["assumptions"], "change_log": CFG["change_log"],
         "capital": CFG["capital"], "symbols_scanned": CFG["symbols"],
-        "daily_pnl": ga["daily_pnl"], "entries": ga["entries"], "trade_count": ga["trade_count"],
+        "period": "2026-12-28 09:00 至 2027-01-28 09:00（台北時間）",
+        "daily_pnl": ga["daily_pnl"], "cumulative_pnl": ga["cumulative_pnl"],
+        "equity": ga["equity"], "return_pct": ga["return_pct"], "entries": ga["entries"], "trade_count": ga["trade_count"],
         "win_rate": ga["win_rate"], "max_drawdown": ga["max_drawdown"],
         "total_fees": ga["total_fees"], "total_tax": ga["total_tax"], "cost_total": ga["cost_total"],
         "cost_ratio_of_capital": ga["cost_ratio_of_capital"], "avg_slippage": ga["avg_slippage"],
@@ -869,12 +962,44 @@ def settle():
     with open(p, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=1)
     st["settled"] = True; save_state(st); push_snapshot(st)
-    print(json.dumps({"date": result["date"], "A_pnl": ga["daily_pnl"], "A_entries": ga["entries"],
-                      "B_pnl": gb["daily_pnl"], "B_entries": gb["entries"],
-                      "A_cost": ga["cost_total"], "B_cost": gb["cost_total"]}, ensure_ascii=False))
+    if now_tw() >= period_bounds()[1] or st["date"] >= "20270128":
+        final_summary()
+    print(json.dumps({"date": result["date"], "daily_pnl": ga["daily_pnl"],
+                      "cumulative_pnl": ga["cumulative_pnl"], "equity": ga["equity"],
+                      "return_pct": ga["return_pct"], "entries": ga["entries"],
+                      "cost_total": ga["cost_total"]}, ensure_ascii=False))
     print("settlement:", p)
-    if st["date"] == "20261224":
-        weekly_summary()
+
+
+def final_summary():
+    """一個月測試最終結算：報酬率、最大回撤、勝率、交易次數、總費用、平均滑價。"""
+    acc = load_account()
+    trades = acc.get("trades", [])
+    exits = [t for t in trades if "pnl" in t]
+    wins = [t for t in exits if t.get("pnl", 0) > 0]
+    slips = [t["slippage"] for t in trades if t.get("slippage") is not None]
+    equity = CFG["capital"] + acc["realized_total"]
+    result = {
+        "period": "2026-12-28 09:00 至 2027-01-28 09:00（台北時間）",
+        "version": CFG["version"], "mode": "一個月測試最終結算（真行情假下單）",
+        "initial": CFG["capital"], "final_equity": round(equity, 2),
+        "total_pnl": round(acc["realized_total"], 2),
+        "return_pct": round(acc["realized_total"] / CFG["capital"] * 100, 4),
+        "max_drawdown": acc.get("max_drawdown"),
+        "max_drawdown_pct": round((acc.get("max_drawdown") or 0) / CFG["capital"] * 100, 4),
+        "closed_trades": len(exits), "trade_count": len(trades),
+        "win_rate": len(wins) / len(exits) if exits else None,
+        "total_fees": sum(t.get("fee", 0) for t in trades),
+        "total_tax": sum(t.get("tax", 0) for t in trades),
+        "avg_slippage": round(sum(slips) / len(slips), 4) if slips else None,
+        "assumptions": CFG["assumptions"],
+        "generated_at": now_tw().isoformat(),
+    }
+    p = os.path.join(SIM_DIR, "final-20261228-20270128.json")
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, indent=1)
+    print(json.dumps(result, ensure_ascii=False))
+    return result
 
 def weekly_summary():
     days = []
@@ -1041,6 +1166,21 @@ if __name__ == "__main__":
         else:
             run3()
     elif cmd == "settle": settle()
+    elif cmd == "final": final_summary()
+    elif cmd == "self-test":
+        assert fee(100000) == 86, fee(100000)  # 0.1425%*0.6=0.0855%
+        assert fee(1000) == 20, "最低手續費 20"
+        assert tax_rate("2317") == 0.0015 and tax_rate("0050") == 0.001
+        assert affordable_lots(1000000, 100) == 4  # 一張10萬,上限40萬
+        assert affordable_lots(1000000, 401) == 0  # 一張>40萬不進場
+        assert affordable_lots(1000000, 250) == 1
+        be = breakeven_pct("2317", 100, 4000)
+        assert 0.0030 < be < 0.0035, be
+        be_etf = breakeven_pct("0050", 50, 8000)
+        assert 0.0025 < be_etf < 0.0030, be_etf
+        acc = load_account()
+        assert acc["initial"] == 1000000
+        print("PASS: 整張/最低手續費20/稅率/兩平約%.3f%%(個股) %.3f%%(ETF)/本金100萬" % (be*100, be_etf*100))
     elif cmd == "status":
         st = load_state()
         out = {"date": st["date"], "version": st["version"], "settled": st["settled"], "last_run": st.get("last_run"),
