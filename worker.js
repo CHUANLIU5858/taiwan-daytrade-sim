@@ -58,7 +58,7 @@ async function handleState(env) {
 // UI-only view of reported snapshot fields. Existing engines own all decisions and writes.
 const COMMAND_STYLE = `
 .command{max-width:1420px;margin:12px auto;padding:16px;border:1px solid #304366;border-radius:16px;background:radial-gradient(ellipse at 48% 45%,#172c49,#101a29 45%,#10151f 82%);color:#e3edff}
-.command-wrap{margin:0 10px}.command header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px}.command h2{font-size:17px;margin:0;color:#f0f5ff}.command p{margin:0}
+.command-summary{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;min-height:42px;cursor:pointer;font-size:16px}.command-summary::after{content:"＋ 展開";color:#a9bad2;font-size:13px}.command[open]>.command-summary::after{content:"− 收合"}.command-summary:focus-visible{outline:2px solid #80b9ff;outline-offset:3px}.command-wrap{margin:0 10px}.command header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px}.command h2{font-size:17px;margin:0;color:#f0f5ff}.command p{margin:0}
 .cmd-state,.cmd-note{color:#a9bad2;font-size:12px}.cmd-state{overflow-wrap:anywhere}
 .cmd-map{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(3,minmax(72px,auto));gap:4px 12px;align-items:center;justify-items:center;max-width:1040px;margin:12px auto;position:relative;isolation:isolate}
 .cmd-map:before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:center/100% 100% no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 300' preserveAspectRatio='none'%3E%3Cellipse cx='450' cy='150' rx='300' ry='120' fill='none' stroke='%23354862' stroke-width='1.3' stroke-dasharray='4 7'/%3E%3Cellipse cx='450' cy='150' rx='216' ry='83' fill='none' stroke='%23253651' stroke-width='1.3'/%3E%3Cpath d='M450 150L240 46M450 150L660 46M450 150L150 150M450 150L750 150M450 150L240 254M450 150L660 254' stroke='%23465e85' stroke-width='1.3' fill='none'/%3E%3C/svg%3E")}
@@ -80,22 +80,21 @@ const COMMAND_STYLE = `
 
 `;
 const COMMAND_PANEL = `
-<div class="command-wrap"><section class="command" aria-label="AI 交易指揮中心">
-<header><h2>AI 交易指揮中心</h2><p class="cmd-state" id="cmdState">尚未取得快照</p></header>
+<div class="command-wrap"><details class="command" aria-label="AI 交易指揮中心"><summary class="command-summary"><strong>AI 交易指揮中心</strong><span class="cmd-state" id="cmdState">尚未取得快照</span></summary>
 <div class="cmd-map" id="cmdMap"></div>
 <details class="cmd-decision"><summary>決策快照詳情</summary><p id="cmdDecision"></p></details>
 <p class="cmd-note">依引擎快照顯示各功能，並非正在工作的 AI 代理。僅供紙上模擬，不連真實交易帳戶。</p>
-</section></div>`;
+</details></div>`;
 const COMMAND_SCRIPT = `
+function snapshotStatus(ts,limit){var n=typeof ts==="number"?ts:Date.parse(ts);var age=Date.now()-n;return Number.isFinite(n)&&Number.isFinite(age)&&age>=0?{stamp:new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).format(new Date(n))+" 台北時間",fresh:age<=limit,age:Math.floor(age/60000)+" 分鐘前"}:{stamp:"時間未取得",fresh:false,age:"未取得"};}
 function commandCenter(mode,s,picked,readFailed){
   var stock=mode==="stock",host=$("cmdMap"),status=$("cmdState");
   var age=stock?(s?Date.now()-Date.parse(s.received_at):NaN):(s&&Number.isFinite(s.updated_at)?Date.now()-s.updated_at:NaN);
   var fresh=Number.isFinite(age)&&age>=0&&age<=(stock?300000:10*60000);
   var unavailable="未取得", has=function(x){return typeof x==="string"&&x.trim().length>0},
       num=function(x){return Number.isFinite(x)}, arr=function(x){return Array.isArray(x)?x:[]};
-  status.textContent=readFailed?"讀取失敗 · "+(s?"保留上次快照":"未取得快照"):!s?"尚未取得快照":
-    (!Number.isFinite(age)||age<0?"快照時間未取得":(stock&&s.settled?"已結算 · ":"")+
-      (fresh?"近期快照":"最後快照 · 資料未更新")+" · "+Math.floor(age/60000)+" 分鐘前");
+  var info=snapshotStatus(s?(stock?s.received_at:s.updated_at):null,stock?300000:600000);
+  status.textContent=!s?(readFailed?"讀取失敗 · 未取得快照":"尚未取得快照"):(readFailed?"讀取失敗 · 保留上次快照":(stock&&s.settled?"快照已結算 · ":"")+(info.fresh?"近期快照":"最後快照 · 資料未更新"))+" · "+info.stamp+" · "+info.age;
   var rows=s?(stock?s.scan_board:s.quotes):null;
   var quotes=stock?arr(rows).filter(function(r){return r&&has(r.symbol)&&num(r.price)}).length:
     Object.values(rows||{}).filter(function(q){return q&&num(q.last)}).length;
@@ -120,7 +119,7 @@ function commandCenter(mode,s,picked,readFailed){
     var holding=[ga,gb].filter(function(g){return g&&g.position_symbol&&g.position_shares>0});
     if(holding.length)pos=holding.map(function(g){return g.position_symbol+" · "+g.position_shares+" 股"}).join("／");
     else if(ga&&ga.position_shares===0)pos="無持倉";
-    if(num(s.capital))account="NT$"+fmt(s.capital,0)+(s.account_summary&&num(s.account_summary.return_pct)?" · 報酬率 "+s.account_summary.return_pct+"%":"");
+    if(ga&&num(ga.equity))account="權益 NT$"+fmt(ga.equity,0)+(s.account_summary&&num(s.account_summary.return_pct)?" · 報酬率 "+s.account_summary.return_pct+"%":"");
   }else if(s){
     if(s.errors&&Object.keys(s.errors).length)risk=Object.keys(s.errors).length+" 項資料異常";
     else if(num(s.daily_entries))risk="今日已有 "+s.daily_entries+" 筆進場紀錄";
@@ -134,7 +133,7 @@ function commandCenter(mode,s,picked,readFailed){
     if(s.position&&has(s.position.symbol)&&(s.position.side===1||s.position.side===-1))
       pos=s.position.symbol.replace("-USDT-SWAP","")+" · "+(s.position.side===1?"多單":"空單");
     else if(s.position===null)pos="無持倉";
-    if(num(s.initial_usdt))account=fmt(s.initial_usdt,0)+" USDT"+(num(s.return_pct)?" · 報酬率 "+s.return_pct.toFixed(2)+"%":"");
+    if(num(s.equity_usdt))account="權益 "+fmt(s.equity_usdt,2)+" USDT"+(num(s.return_pct)?" · 報酬率 "+s.return_pct.toFixed(2)+"%":"");
   }
   var data=[["報價掃描",scan,"#80b9ff"],["風險檢查",risk,"#e8bf74"],["模擬帳本",account,"#7be0cb"],
     ["決策快照",decision,"#bfadff","core"],["成交回報",fills,"#75d8f2",null,fillDetail],["持倉追蹤",pos,"#f3a7ae"],["實單執行","未接入","#aabacf"]];
@@ -155,7 +154,7 @@ function commandCenter(mode,s,picked,readFailed){
 const PAGE = `<!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>台股當沖模擬終端 · Muse 操作中</title>
+<title>台股當沖模擬終端 · 研究模擬</title>
 <style>
 :root{--bg:#0b0e13;--panel:#12161e;--panel2:#171c26;--line:#232a36;--ink:#d7dee8;--muted:#7d8aa0;--up:#f6465d;--down:#2ebd85;--amber:#f0b90b;--blue:#4da3ff}
 *{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;font-variant-numeric:tabular-nums}
@@ -205,7 +204,7 @@ canvas{width:100%;display:block}
 .bar-row .name{width:48px;color:var(--muted)}.bar{flex:1;height:7px;background:#1c2534;border-radius:99px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--blue)}.bar-row .num{width:30px;text-align:right}
 .cond{font-size:12px;line-height:1.9}.ok{color:#3ddc97;font-weight:700}.no{color:#5b6a80}
-.funds{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+.ledger-first{max-width:1420px;margin:10px auto;width:calc(100% - 20px)}.funds{display:grid;grid-template-columns:1fr;gap:10px}.funds .fcard{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.funds .fcard h3,.funds .fcard canvas,.funds .fcard>.small{grid-column:1/-1}.funds .frow2{flex-direction:column;gap:4px;border:1px solid var(--line);padding:10px}.funds .frow2:nth-child(7){order:-1}.funds .fcard h3{order:-2}.funds .frow2 b{font-size:16px}.funds .fcard canvas{height:44px}@media(max-width:640px){.funds .fcard{grid-template-columns:repeat(2,minmax(0,1fr))}.funds .frow2:nth-child(7){grid-column:1/-1}.layout .col-c{grid-column:auto}.layout{padding:8px}.tgl.mini,.fill-jump{min-height:44px}.quote{gap:8px}}
 .fcard{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:10px}
 .fcard h3{margin:0 0 6px;font-size:13px}
 .frow2{display:flex;justify-content:space-between;font-size:12px;padding:3px 0;border-bottom:1px dashed #1f2733}
@@ -237,7 +236,7 @@ ${COMMAND_STYLE}
 </style></head><body>
 <div class="topbar"><nav class="tabs"><a class="on" href="/" aria-current="page">📈 台股頁</a><a href="/crypto">🪙 合約頁</a></nav><h1>台股當沖模擬</h1><span class="accttag">台股帳戶 · NT$1,000,000 帳本</span><span id="badge" class="badge off">載入中</span><span class="small" id="updated"></span><span class="small">真行情假下單 · 不連券商 · 一個月測試 2026/12/28 09:00–2027/01/28 09:00 · 整張當沖（禁止零股）· 本頁數字只屬於台股帳戶，合約帳戶在合約頁</span></div>
 <div class="quote" id="quotestrip"></div>
-${COMMAND_PANEL}
+<div class="panel ledger-first"><h2>台股帳戶資金水位 · 本金還剩多少</h2><div class="funds" id="funds"><div class="emptybox">等待帳戶快照</div></div></div>
 <div class="layout">
   <div class="col">
     <div class="panel"><h2>自選股報價（點選切換主標的）</h2><div class="scroll"><table><thead><tr><th>代號</th><th>名稱</th><th>成交</th><th>漲跌幅</th><th>買進</th><th>賣出</th><th>總量(張)</th><th>評分</th><th>淨邊際</th></tr></thead><tbody id="watch"></tbody></table></div><div class="small">依淨邊際排名：預期波動空間減損益兩平漲幅；未達兩平 1.2 倍不進場（成本閘門）。一張金額超過 NT$400,000 的標的不進場。</div></div>
@@ -245,11 +244,10 @@ ${COMMAND_PANEL}
     <div class="panel"><h2>訊號區（主標的）</h2><div id="factors"></div><div class="cond" id="conds" style="margin-top:6px"></div><div class="small" id="edgeinfo" style="margin-top:6px"></div></div>
   </div>
   <div class="col col-c">
-    <div class="panel"><h2>台股帳戶資金水位 · 本金還剩多少</h2><div class="funds" id="funds"></div></div>
     <div class="panel"><h2 id="ktitle" tabindex="-1">K 線圖</h2>
       <div class="btnrow" style="margin-bottom:8px"><button class="tgl mini on" id="kDay">日 K</button><button class="tgl mini" id="kMin">今日分 K（5 分鐘）</button></div>
       <canvas id="chart" height="300"></canvas><div class="small" id="chartnote"></div><p class="small" id="stockFillNote" role="status"></p></div>
-    <div class="panel" style="border:2px solid var(--blue)"><h2 style="font-size:16px;color:var(--blue)">🔍 Muse 怎麼分析（白話）</h2><div id="analysis" style="font-size:14px;line-height:1.9">載入中…</div></div>
+    <details class="panel"><summary style="font-size:16px;color:var(--blue)">Muse 決策摘要（快照）</summary><div id="analysis" style="font-size:14px;line-height:1.9">載入中…</div></details>
     <div class="panel"><h2>台股帳戶目前持倉 / 損益</h2><div id="positions"></div></div>
     <div class="panel" style="border:2px solid var(--blue)"><h2 style="font-size:16px;color:var(--blue)">🧾 台股帳戶下單紀錄（下了什麼單）</h2><div id="orders"></div></div>
   </div>
@@ -271,6 +269,7 @@ ${COMMAND_PANEL}
   </div>
 </div>
 <div class="bottom">
+  ${COMMAND_PANEL}
   <div class="panel"><h2>台股帳戶每日結算（一個月測試）</h2><div class="scroll"><table><thead><tr><th>日期</th><th>當日損益</th><th>累計報酬率</th><th>交易筆數</th><th>勝率</th><th>成本</th><th>狀態</th></tr></thead><tbody id="week"></tbody></table></div><div class="small" id="weekly"></div></div>
   <div class="panel"><h2>操作日誌（最近）</h2><div class="log" id="log">—</div></div>
   <div class="panel"><details><summary>參數、成本與策略說明</summary>
@@ -421,21 +420,21 @@ function spark(cv,curve,capital){
 }
 function fundCard(title,g,capital){
   if(!g)return "<div class='fcard'><h3>"+title+"</h3>—</div>";
-  var eq=g.equity!==undefined?g.equity:capital+(g.realized_pnl||0)+(g.unrealized||0);
+  var eq=Number.isFinite(g.equity)?g.equity:null;
   var h="<div class='fcard'><h3>"+title+"</h3>";
   h+="<div class='frow2'><span>初始本金</span><b>NT$"+fmt(capital,0)+"</b></div>";
   h+="<div class='frow2'><span>可用現金</span><b>NT$"+fmt(g.cash_available,0)+"</b></div>";
   h+="<div class='frow2'><span>持倉市值</span><b>NT$"+fmt(g.position_value,0)+"</b></div>";
   h+="<div class='frow2'><span>已實現損益</span><b class='"+cls(g.realized_pnl)+"'>"+sgn(g.realized_pnl,0)+"</b></div>";
   h+="<div class='frow2'><span>未實現損益</span><b class='"+cls(g.unrealized)+"'>"+sgn(g.unrealized,0)+"</b></div>";
-  h+="<div class='frow2'><span>總權益（本金還剩）</span><span class='equitybig "+cls(eq-capital)+"'>NT$"+fmt(eq,0)+"</span></div>";
-  h+="<div class='frow2'><span>累計報酬率</span><b class='"+cls(eq-capital)+"'>"+sgn((eq/capital-1)*100,2)+"%</b></div>";
+  h+="<div class='frow2'><span>總權益（本金還剩）</span><span class='equitybig "+cls(eq===null?null:eq-capital)+"'>"+(eq===null?"未取得":"NT$"+fmt(eq,0))+"</span></div>";
+  h+="<div class='frow2'><span>累計報酬率</span><b class='"+cls(eq===null?null:eq-capital)+"'>"+(eq===null||!Number.isFinite(capital)||capital<=0?"未取得":sgn((eq/capital-1)*100,2)+"%")+"</b></div>";
   h+="<canvas class='eqspark' height='44'></canvas><div class='small'>灰虛線＝初始本金 NT$1,000,000</div></div>";
   return h;
 }
 function posHtml(title,g){
   if(!g)return "";
-  var h="<div style='margin-bottom:8px'><b>"+title+"</b> <span class='small'>進場 "+(g.entries_today||0)+"/3 · "+(g.halted?("已停機："+esc(g.halted)):"運行中")+"</span>";
+  var h="<div style='margin-bottom:8px'><b>"+title+"</b> <span class='small'>進場 "+(g.entries_today||0)+"/3 · "+(g.halted?("快照記錄已停機："+esc(g.halted)):"最後快照")+"</span>";
   if(g.position_shares){
     h+="<div class='scroll position-scroll' role='region' aria-label='持倉明細，可左右捲動' tabindex='0'><table><thead><tr><th>標的</th><th>方向</th><th>股數</th><th>均價(含費)</th><th>現價</th><th>未實現損益</th><th>報酬率</th><th>兩平價(估)</th></tr></thead><tbody><tr><td>"+esc(g.position_symbol)+"</td><td>"+(g.position_side==="short"?"做空（先賣後買）":"做多（先買後賣）")+"</td><td>"+g.position_shares+"</td><td>"+fmt(g.position_avg_cost,3)+"</td><td>"+fmt(g.current_price,2)+"</td><td class='"+cls(g.unrealized)+"'>"+sgn(g.unrealized,0)+"</td><td class='"+cls(g.return_pct)+"'>"+sgn(g.return_pct,2)+"%</td><td>"+fmt(g.breakeven_price,2)+"</td></tr></tbody></table></div>";
   }else h+="<div class='small'>目前空手</div>";
@@ -445,11 +444,9 @@ function posHtml(title,g){
 function render(d){
   var s=d.snapshot,badge=$("badge");
   if(!s){commandCenter("stock",null);badge.className="badge off";badge.textContent="尚無引擎資料";$("updated").textContent="引擎尚未推送快照";return}
-  var age=(Date.now()-new Date(s.received_at).getTime())/1000;
-  if(s.settled){badge.className="badge stale";badge.textContent="今日已結算"}
-  else if(age<=300){badge.className="badge live";badge.textContent="● Muse 操作中"}
-  else{badge.className="badge stale";badge.textContent="暫無新資料（引擎未更新）"}
-  $("updated").textContent="最後更新 "+esc((s.pushed_at||"").slice(11,19))+"（"+Math.round(age)+" 秒前）· 行情約延遲 5 秒 · 引擎 "+esc(s.version||"");
+  var info=snapshotStatus(s.received_at,300000);
+  badge.className="badge "+(info.fresh?"live":"stale");badge.textContent=s.settled?"快照所屬日已結算":info.fresh?"已收到近期快照":"快照未更新";
+  $("updated").textContent="最後收到 "+info.stamp+"（"+info.age+"）· 行情取樣有延遲 · 引擎 "+esc(s.version||"")+" · 非即時運行證明";
   var board=s.scan_board||[];
   if(!SEL||!board.some(function(r){return r.symbol===SEL})){SEL=(s.groupA&&s.groupA.position_symbol)||(board[0]&&board[0].symbol)||s.symbol}
   var r=rowOf(s,SEL);
@@ -500,7 +497,7 @@ function render(d){
     .map(function(k){return {ema:"EMA趨勢",vwap:"VWAP位置",rsi:"RSI",macd:"MACD",volratio:"量比",obi:"買賣盤力道OBI"}[k]+" "+fmt(f0[k],0)}).join("、");
   var gateTxt=leader.gate_ok?"已通過成本閘門":"還沒過成本閘門：預期波動 "+fmt(leader.expected_move_pct,2)+"% ＜ 兩平 "+fmt(leader.breakeven_pct,2)+"% 的 1.2 倍（約 "+fmt((leader.breakeven_pct||0)*1.2,2)+"%），所以不下單";
   $("analysis").innerHTML=
-    "我每分鐘掃描 <b>"+board.length+" 檔大型股與 ETF</b>（"+board.map(function(x){return esc(x.symbol)}).join("、")+"），用評分和淨邊際排名。<br>"
+    "策略設定每分鐘掃描 <b>"+board.length+" 檔大型股與 ETF</b>（"+board.map(function(x){return esc(x.symbol)}).join("、")+"），用評分和淨邊際排名。<br>"
     +"目前榜首是 <b>"+esc(leader.symbol||"—")+" "+esc(leader.name||"")+"</b>：評分 <b>"+fmt(leader.score,1)+"</b>（≥65 偏多、≤35 偏空），淨邊際 <b class='"+cls(leader.net_edge_pct)+"'>"+sgn(leader.net_edge_pct,2)+"%</b>，最強因子："+esc(topF||"—")+"。<br>"
     +"四條件（做多）達成 <b>"+condCount(leader.conds_long)+"/4</b>、（做空）<b>"+condCount(leader.conds_short)+"/4</b>；或評分 ≥65 且站上 VWAP 做多、≤35 且跌破 VWAP 做空。整張進場、單筆名目上限約本金 40%。<br>"
     +"成本檢查："+gateTxt+"。<br>"
@@ -514,10 +511,10 @@ function render(d){
   $("conds").innerHTML="<b>超跌反彈（做多四條件）</b><br>"+cond(c.rsi_le35,"RSI14 ≤ 35")+cond(c.near_bb_lower,"價在布林下軌 +1% 內")+cond(c.obi_ge010_stronger,"OBI ≥ 0.10 且轉強")+cond(c.vwap_cross_up,"穿越 VWAP 收復")+"<b>超漲反轉（做空四條件）</b><br>"+cond(cs.rsi_ge65,"RSI14 ≥ 65")+cond(cs.near_bb_upper,"價近布林上軌")+cond(cs.obi_le_m010_weaker,"OBI ≤ -0.10 且轉弱")+cond(cs.vwap_cross_down,"跌破 VWAP");
   $("edgeinfo").innerHTML="預期波動 "+fmt(r.expected_move_pct,2)+"% · 損益兩平 "+fmt(r.breakeven_pct,2)+"% · 淨邊際 <b class='"+cls(r.net_edge_pct)+"'>"+sgn(r.net_edge_pct,2)+"%</b> · 成本閘門 "+(r.gate_ok?"<span class='ok'>通過</span>":"<span class='no'>未過</span>")+" · 可進場 "+fmt(r.lots,0)+" 張（"+fmt(r.affordable_shares,0)+" 股）· 一張 NT$"+fmt(r.lot_value,0);
   // 資金水位
-  var cap=s.capital||1000000,ga=s.groupA||{},gb=s.groupB||{};
+  var cap=Number.isFinite(s.capital)?s.capital:null,ga=s.groupA||{},gb=s.groupB||{};
   $("funds").innerHTML=fundCard("台股單一帳戶（NT$1,000,000 整張當沖）",ga,cap);
   var sparks=document.querySelectorAll(".eqspark");
-  spark(sparks[0],ga.equity_curve,cap);
+  if(Number.isFinite(cap))spark(sparks[0],ga.equity_curve,cap);
   // 庫存
   $("positions").innerHTML=posHtml("台股帳戶",ga);
   // 下單面板
@@ -558,7 +555,7 @@ function render(d){
       +"</div><div class='oreason'>原因："+esc(t.reason||t.status||"未記錄成交原因")+" · 訊號價 NT$"+fmt(t.signal_price,2)+" · 滑價 "+fmt(t.slippage,3)+"</div>"
       +"<button type='button' class='tgl mini fill-jump' data-fill='"+i+"'>查看成交 K 線</button></div>";
   });
-  var scanState=s.settled?"今日已結算":(ga.halted?"已停機":"掃描中 · 等待訊號（訊號成立且通過成本閘門才下單）");
+  var scanState=s.settled?"快照所屬日已結算":(ga.halted?"快照記錄已停機":"最後快照：等待訊號（非運行證明）");
   $("orders").innerHTML=oh||"<div class='emptybox'>尚未下單<br><span class='small'>台股帳戶目前狀態："+scanState+"<br>有下單時，每一筆會出現在這裡（最新置頂）</span></div>";
   document.querySelectorAll("#orders .fill-jump").forEach(function(btn){
     btn.onclick=function(){readStockFill(orders[Number(btn.dataset.fill)],d)};
@@ -600,7 +597,7 @@ $("btnOrder").onclick=function(){var t=$("toast");t.style.display="block";t.text
 var lastData=null;
 function load0(){if(lastData)render(lastData)}
 commandCenter("stock",null);
-function load(){fetch("/api/state").then(function(r){return r.json()}).then(function(d){lastData=d;render(d)}).catch(function(e){commandCenter("stock",lastData&&lastData.snapshot,lastData&&lastData.snapshot?rowOf(lastData.snapshot,SEL):null,true);$("badge").textContent="讀取失敗，5 秒後重試"})}
+function load(){fetch("/api/state").then(function(r){return r.json()}).then(function(d){lastData=d;render(d)}).catch(function(e){commandCenter("stock",lastData&&lastData.snapshot,lastData&&lastData.snapshot?rowOf(lastData.snapshot,SEL):null,true);$("badge").className="badge stale";$("badge").textContent="讀取失敗，保留最後快照；5 秒後重試";$("updated").textContent="最後收到 "+snapshotStatus(lastData&&lastData.snapshot&&lastData.snapshot.received_at,300000).stamp+"（非即時）"})}
 load();setInterval(load,5000);
 </script></body></html>`;
 
@@ -718,7 +715,7 @@ async function handleCryptoState(env) {
 const CRYPTO_PAGE = `<!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>USDT 永續合約模擬 · Muse 操作中</title>
+<title>USDT 永續合約模擬 · 研究模擬</title>
 <style>
 :root{color-scheme:dark;--bg:#0b0e11;--card:#161a1e;--card2:#1e2329;--line:#2b3139;--text:#eaecef;--muted:#848e9c;--yellow:#f0b90b;--long:#0ecb81;--short:#f6465d}
 *{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;font-variant-numeric:tabular-nums}
@@ -769,7 +766,6 @@ form button{background:var(--yellow);color:#111;border:0;border-radius:8px;paddi
 @media(max-width:760px){.cards{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}.val{font-size:19px}}
 ${COMMAND_STYLE}
 </style></head><body><main>
-${COMMAND_PANEL}
 <nav><div class="tabs"><a href="/">📈 台股頁</a><a class="on" href="/crypto" aria-current="page">🪙 合約頁</a></div>
 <h1>加密合約模擬</h1><span class="pill">合約帳戶 · 3,000 USDT 帳本</span><span class="sub">USDT 永續 · 僅模擬不下真單 · 本頁數字只屬於合約帳戶，台股帳戶在台股頁</span></nav>
 <div class="stamp" id="stamp">等待引擎資料…</div>
@@ -784,11 +780,9 @@ ${COMMAND_PANEL}
   <canvas id="kchart" height="300"></canvas>
   <div class="sub" id="knote">等待 OKX 5 分鐘 K · 報價 USDT</div><p class="sub" id="cryptoFillNote" role="status"></p>
 </section>
-<section class="card" style="margin-top:10px;border:2px solid var(--yellow)"><h2 style="font-size:16px">🔍 Muse 怎麼分析（白話）</h2>
-  <div id="analysis" style="font-size:14px;line-height:1.9">載入中…</div>
-</section>
+<details class="card" style="margin-top:10px"><summary style="font-size:16px;color:var(--yellow)">Muse 決策摘要（快照）</summary><div id="analysis" style="font-size:14px;line-height:1.9">載入中…</div></details>
 <div class="grid" style="margin-top:10px">
-  <section class="card"><h2>監控合約 · 即時報價與訊號</h2>
+  <section class="card"><h2>監控合約 · 最後快照報價與訊號</h2>
     <div class="scroll"><table><thead><tr><th>合約</th><th>最新價 USDT</th><th>買一</th><th>賣一</th><th>趨勢訊號</th><th>強度</th></tr></thead>
     <tbody id="quotes"></tbody></table></div>
     <div class="sub">訊號：5 分 K EMA8/20 趨勢與 15 分鐘漲跌雙雙超過 ±0.2% 才進場；1 倍曝險上限、單筆名目上限現金 50%。報價為 OKX 公開行情取樣，非交易所撮合。</div>
@@ -801,6 +795,7 @@ ${COMMAND_PANEL}
   <div id="rows"></div>
   <div class="sub" id="rowsNote">帳本以 USDT 計價，頁首同時顯示約當台幣。手續費每邊 0.05% 計入，資金費率結算逐筆列出。最新一筆置頂。</div>
 </section>
+${COMMAND_PANEL}
 <section class="card" style="margin-top:10px"><h2>下一輪虛擬本金（設定草稿）</h2>
   <form id="capitalForm">
     <label>台股 NT$<input type="number" id="stockCap" value="1000000" min="1" max="10000000" step="1" required></label>
@@ -815,7 +810,7 @@ ${COMMAND_SCRIPT}
 var $=function(id){return document.getElementById(id)};
 function fmt(x,d){return Number.isFinite(x)?x.toLocaleString("zh-TW",{minimumFractionDigits:d,maximumFractionDigits:d}):"未取得"}
 function px(x){if(!Number.isFinite(x))return "未取得";return x>=100?fmt(x,1):x>=1?fmt(x,3):fmt(x,5)}
-function when(ts){return Number.isFinite(ts)?new Date(ts).toLocaleString("zh-TW",{hour12:false}):"未取得"}
+function when(ts){return Number.isFinite(ts)?new Date(ts).toLocaleString("zh-TW",{hour12:false,timeZone:"Asia/Taipei"}):"未取得"}
 var SYMS=["BTC-USDT-SWAP","ETH-USDT-SWAP","SOL-USDT-SWAP","XRP-USDT-SWAP","DOGE-USDT-SWAP"];
 var KSEL=null,lastSnap=null;
 function esc(s){return String(s===null||s===undefined?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;")}
@@ -899,25 +894,27 @@ function drawCryptoK(s){
 }
 function render(s){
   commandCenter("crypto",s);
-  if(!s){$("state").textContent="尚未連接";$("stamp").textContent="引擎尚未推送快照";return}
-  var age=Date.now()-s.updated_at;
-  $("stamp").textContent=(age>35*60000?"資料未更新（最後快照）· ":"取樣時間 · ")+when(s.updated_at)
+  if(!s){$("state").textContent="尚未取得快照";$("stamp").textContent="引擎尚未推送快照";return}
+  var info=snapshotStatus(s.updated_at,600000);
+  $("stamp").textContent=(info.fresh?"近期快照 · ":"資料未更新（最後快照） · ")+info.stamp+"（"+info.age+"） · 非即時運行證明"
     +" · 一個月測試 "+when(s.period_start_ms||s.started_at)+" 至 "+when(s.period_end_ms)+" · USDT/TWD "+(Number.isFinite(s.fx_twd_per_usdt)?fmt(s.fx_twd_per_usdt,3):"未取得");
   $("capital").textContent=fmt(s.initial_usdt,0)+" USDT";
   $("capitalSub").textContent="≈ NT$"+fmt(s.initial_twd,0)+"（起始匯率 "+(Number.isFinite(s.initial_fx)?fmt(s.initial_fx,3):"未取得")+"）";
   $("equity").textContent=Number.isFinite(s.equity_usdt)?fmt(s.equity_usdt,2)+" USDT":"未取得";
   $("equitySub").textContent=Number.isFinite(s.equity_twd)?"≈ NT$"+fmt(s.equity_twd,0):"資金費率跨期未定價或報價未取得，暫停估值";
-  var pnl=Number.isFinite(s.equity_usdt)?s.equity_usdt-s.initial_usdt:null;
+  var pnl=Number.isFinite(s.equity_usdt)&&Number.isFinite(s.initial_usdt)?s.equity_usdt-s.initial_usdt:null;
   $("pnl").textContent=pnl===null?"未取得":(pnl>=0?"+":"")+fmt(pnl,2)+" USDT"+(Number.isFinite(s.return_pct)?"（"+(s.return_pct>=0?"+":"")+fmt(s.return_pct,2)+"%）":"");
   $("pnl").className="val "+(pnl===null?"flat":pnl>=0?"long":"short");
-  $("pnlSub").textContent="報酬率 "+(Number.isFinite(s.return_pct)?fmt(s.return_pct,2)+"%":"未取得")
+  var booked=Number.isFinite(s.cash_usdt)&&Number.isFinite(s.initial_usdt)?s.cash_usdt-s.initial_usdt:null;
+  var marked=Number.isFinite(s.equity_usdt)&&Number.isFinite(s.cash_usdt)?s.equity_usdt-s.cash_usdt:null;
+  $("pnlSub").textContent="已入帳淨額（含已扣費/資金費） "+fmt(booked,2)+" USDT · 未入帳估值差（含估計平倉費） "+fmt(marked,2)+" USDT · 報酬率 "+(Number.isFinite(s.return_pct)?fmt(s.return_pct,2)+"%":"未取得")
     +" · 最大取樣回撤 "+(Number.isFinite(s.max_sampled_drawdown_usdt)?fmt(s.max_sampled_drawdown_usdt,2)+" USDT":"未取得")
     +" · 總手續費 "+(Number.isFinite(s.total_fees_usdt)?fmt(s.total_fees_usdt,2)+" USDT":"—")
     +" · 資金費合計 "+(Number.isFinite(s.funding_total_usdt)?fmt(s.funding_total_usdt,2)+" USDT":"—")
     +" · 今日進場 "+(Number.isFinite(s.daily_entries)?s.daily_entries:"—")+" / 3";
-  $("state").textContent=s.status||"未取得";
+  $("state").textContent="最後快照："+(s.status||"未取得");
   var errs=Object.keys(s.errors||{});
-  $("stateSub").textContent=errs.length?("資料異常："+errs.join("、")):"行情資料完整";
+  $("stateSub").textContent=errs.length?("快照資料異常："+errs.join("、")):(s.errors?"快照未記錄資料異常":"資料完整性未取得");
   lastSnap=s;drawCryptoK(s);
   // 怎麼分析（白話）
   var sigs=s.signals||{},ranked=SYMS.filter(function(x){return sigs[x]}).sort(function(a,b){return (sigs[b].strength||0)-(sigs[a].strength||0)});
@@ -928,7 +925,7 @@ function render(s){
       +"（EMA8/20 差距 "+(Number.isFinite(g.ema_gap_pct)?fmt(g.ema_gap_pct,2)+"%":"未取得")
       +"、15 分鐘漲跌 "+(Number.isFinite(g.change_15m_pct)?fmt(g.change_15m_pct,2)+"%":"未取得")+"，兩個都要超過 ±0.2% 才算訊號）"}
   $("analysis").innerHTML=
-    "我每 5 分鐘看 <b>5 個合約</b>（BTC、ETH、SOL、XRP、DOGE）的趨勢：短線 EMA8 在長線 EMA20 上方且 15 分鐘漲超過 0.2% 才做多，反過來才做空，沒同時達標就觀望不下單。<br>"
+    "策略每 5 分鐘檢查 <b>5 個合約</b>（BTC、ETH、SOL、XRP、DOGE）的趨勢：短線 EMA8 在長線 EMA20 上方且 15 分鐘漲超過 0.2% 才做多，反過來才做空，沒同時達標就觀望不下單。<br>"
     +"目前判斷：<b>"+stance+"</b>。訊號最強的是 "+(lead?sigLine(lead):"未取得")+"。<br>"
     +ranked.map(sigLine).join("<br>")+"<br>"
     +"開倉規則：1 倍曝險上限、單筆名目上限權益 50%、手續費每邊 0.05% 計入；出場規則：停損 -1.2%、停利 +2.4%、最多持有 2 小時、資金費率跨結算實際計收/計付、單日虧 -6% 停機、每日最多進場 3 次（今日已進場 "+(Number.isFinite(s.daily_entries)?s.daily_entries:"—")+" 次）。<br>"
@@ -990,7 +987,7 @@ function render(s){
 commandCenter("crypto",null);
 function refresh(){fetch("/api/crypto-state",{cache:"no-store"}).then(function(r){return r.json()})
   .then(function(d){render(d.snapshot)})
-  .catch(function(e){commandCenter("crypto",lastSnap,null,true);$("stamp").textContent="讀取失敗，保留最後紀錄，30 秒後重試"})}
+  .catch(function(e){commandCenter("crypto",lastSnap,null,true);$("stamp").textContent="讀取失敗，保留最後紀錄 "+snapshotStatus(lastSnap&&lastSnap.updated_at,600000).stamp+"，30 秒後重試"})}
 $("capitalForm").addEventListener("submit",function(e){e.preventDefault();
   $("capitalDraft").textContent="草稿已準備：下一輪台股 NT$"+$("stockCap").value
     +" / 加密合約 NT$"+$("cryptoCap").value+"。尚未套用、未重設任何帳戶；套用須劉泉本人授權。";});
